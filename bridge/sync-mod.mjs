@@ -1,7 +1,14 @@
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { checkConditionHandlers, checkConditionMetadata } from '../scripts/generate-condition-metadata.mjs';
 import { checkEffectMetadata } from '../scripts/generate-effect-metadata.mjs';
+import {
+  generateCustomItemsRegistryLua,
+  mergeCustomItemsXml,
+  readInstalledCustomItemDescriptors,
+} from "./custom-items-manifest.mjs";
+import { buildPackageSyncEntries, isPathInside, ItemPackageError, validateSyncEntry } from "./item-package.mjs";
+import { validateItemPackage } from "./item-validate.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -47,13 +54,122 @@ export const MOD_FILES = [
   "resources/gfx/items/collectibles/singularity_terminal.png",
 ];
 
-export async function syncMod(source, target) {
+async function collectCustomEntries(
+  packageDirs = [],
+  extraEntries = [],
+  { luaOnly = false, validate = true } = {},
+) {
+  const entries = [];
+  const seenTargets = new Set();
+
+  for (const pkgDir of packageDirs) {
+    if (validate) {
+      const report = await validateItemPackage(pkgDir);
+      if (!report.valid) {
+        throw new ItemPackageError(
+          "VALIDATION_FAILED",
+          `Custom item package validation failed for ${pkgDir}:\n${report.truncatedSummary}`,
+          { packageDir: report.packageDir, report },
+        );
+      }
+    }
+    const pkgEntries = await buildPackageSyncEntries(pkgDir);
+    for (const entry of pkgEntries) {
+      if (seenTargets.has(entry.targetRelative)) {
+        throw new ItemPackageError(
+          "DUPLICATE_SYNC_TARGET",
+          `Duplicate custom sync target across packages: ${entry.targetRelative}`,
+        );
+      }
+      seenTargets.add(entry.targetRelative);
+      entries.push(entry);
+    }
+  }
+
+  for (const rawEntry of extraEntries) {
+    const entry = validateSyncEntry(rawEntry);
+    try {
+      await access(entry.sourcePath);
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        throw new ItemPackageError("MISSING_FILE", `Missing sync source file: ${entry.sourcePath}`);
+      }
+      throw error;
+    }
+    if (seenTargets.has(entry.targetRelative)) {
+      throw new ItemPackageError(
+        "DUPLICATE_SYNC_TARGET",
+        `Duplicate custom sync target: ${entry.targetRelative}`,
+      );
+    }
+    seenTargets.add(entry.targetRelative);
+    entries.push(entry);
+  }
+
+  if (luaOnly) {
+    return entries.filter((entry) => entry.kind === "lua" && entry.targetRelative.endsWith(".lua"));
+  }
+  return entries;
+}
+
+async function copyAllowlistedEntries(entries, target) {
+  const to = path.resolve(target);
+  const resolvedPairs = entries.map((entry) => {
+    const destination = path.resolve(to, entry.targetRelative);
+    if (!isPathInside(to, destination)) {
+      throw new ItemPackageError(
+        "UNSAFE_SYNC_TARGET",
+        `Custom sync target escapes mod directory: ${entry.targetRelative}`,
+      );
+    }
+    return { entry, destination };
+  });
+
+  const copied = [];
+  for (const { entry, destination } of resolvedPairs) {
+    await mkdir(path.dirname(destination), { recursive: true });
+    await copyFile(entry.sourcePath, destination);
+    copied.push(entry.targetRelative);
+  }
+  return copied;
+}
+
+export async function syncCustomPackages(
+  packageDirs,
+  target,
+  { luaOnly = false, validate = true } = {},
+) {
+  if (!Array.isArray(packageDirs)) {
+    throw new ItemPackageError("INVALID_ARGUMENT", "packageDirs must be an array of package directories");
+  }
+  const entries = await collectCustomEntries(packageDirs, [], { luaOnly, validate });
+  const copied = await copyAllowlistedEntries(entries, target);
+  return { copied, luaOnly: Boolean(luaOnly) };
+}
+
+export async function syncMod(source, target, options = {}) {
   const from = path.resolve(source);
   const to = path.resolve(target);
   await checkConditionMetadata(path.join(from, 'condition_metadata.lua'));
   checkConditionHandlers(await readFile(path.join(from, 'main.lua'), 'utf8'));
   await checkEffectMetadata(path.join(from, 'effect_metadata.lua'));
-  if (from.toLowerCase() === to.toLowerCase()) return { copied: [], skipped: true };
+
+  const hasCustomOptions =
+    options?.customPackageDirs !== undefined || options?.extraEntries !== undefined;
+  const customEntries = hasCustomOptions
+    ? await collectCustomEntries(
+      options.customPackageDirs ?? [],
+      options.extraEntries ?? [],
+      { luaOnly: Boolean(options.luaOnly), validate: options.validate ?? true },
+    )
+    : [];
+
+  if (from.toLowerCase() === to.toLowerCase()) {
+    if (!hasCustomOptions) return { copied: [], skipped: true };
+    const copiedCustom = await copyAllowlistedEntries(customEntries, to);
+    return { copied: [], copiedCustom, skipped: copiedCustom.length === 0 };
+  }
+
   const copied = [];
   for (const relative of MOD_FILES) {
     const destination = path.join(to, relative);
@@ -61,7 +177,36 @@ export async function syncMod(source, target) {
     await copyFile(path.join(from, relative), destination);
     copied.push(relative);
   }
-  return { copied, skipped: false };
+
+  let copiedCustom = null;
+  if (hasCustomOptions) {
+    copiedCustom = await copyAllowlistedEntries(customEntries, to);
+  }
+
+  const installedCustomDescriptors = await readInstalledCustomItemDescriptors(to);
+  if (installedCustomDescriptors.length > 0) {
+    const targetItemsXmlPath = path.join(to, "content", "items.xml");
+    let baseItemsXml = null;
+    try {
+      baseItemsXml = await readFile(targetItemsXmlPath, "utf8");
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if (typeof baseItemsXml === "string" && /<\/items\s*>/i.test(baseItemsXml)) {
+      const mergedItemsXml = await mergeCustomItemsXml(baseItemsXml, installedCustomDescriptors);
+      await writeFile(targetItemsXmlPath, mergedItemsXml, "utf8");
+      const registryLua = generateCustomItemsRegistryLua(installedCustomDescriptors);
+      const registryPath = path.join(to, "custom_items", "registry.lua");
+      await mkdir(path.dirname(registryPath), { recursive: true });
+      await writeFile(registryPath, registryLua, "utf8");
+    }
+  }
+
+  if (!hasCustomOptions) {
+    return { copied, skipped: false };
+  }
+
+  return { copied, copiedCustom, skipped: false };
 }
 
 export async function installedModDirectory(env = process.env) {

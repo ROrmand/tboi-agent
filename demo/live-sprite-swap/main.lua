@@ -3070,4 +3070,11 @@ local callbacks={
 }
 for callback,method in pairs(callbacks) do if ModCallbacks[callback] then Demo:AddCallback(ModCallbacks[callback],Demo[method]) end end
 Demo:AddCallback(ModCallbacks.MC_POST_PICKUP_RENDER,Demo.onPickupRender,PickupVariant.PICKUP_COLLECTIBLE)
+-- WORKBENCH_CUSTOM_ITEMS_LOADER
+do
+  local okCustomRegistry, customItemsRegistry = pcall(include, "custom_items.registry")
+  if okCustomRegistry and type(customItemsRegistry) == "table" and type(customItemsRegistry.registerAll) == "function" then
+    customItemsRegistry.registerAll(Demo)
+  end
+end
 Isaac.DebugString("[Live Sprite Swap Demo] v1.14.1 loaded; AIsaac replaces non-quest collectibles with quality-matched Generators")

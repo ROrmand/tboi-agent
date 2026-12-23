@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "itemId": "ember_charm",
+  "packageHash": "08fd378998ab16fddbc52309d9feaabaab81d9c38f3405dc4852c6214497b0d5",
+  "files": [
+    {
+      "path": "icon.png",
+      "size": 278,
+      "sha256": "3786d57abcb0858bb90474535ddb9b03ad0c89075bb22cf4eed7151987b5d757"
+    },
+    {
+      "path": "item.lua",
+      "size": 437,
+      "sha256": "35a5cbc67df609ccd67f8b11cd1c3efce36552d160afeec80b0046f259a93d14"
+    },
+    {
+      "path": "item.xml",
+      "size": 142,
+      "sha256": "717f003173c2053f125b27e38b82e65340ae0c21da2b1b7a9d31133a64655d2c"
+    },
+    {
+      "path": "spec.json",
+      "size": 958,
+      "sha256": "dc3b43ffaee1c5f89e795621157f647567c4de490e2bc46b0e59f65090aaa3b5"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ Thumbs.db
 .reference-repentogon/
 runtime/generated/
 runtime/setup/
+runtime/workbench/
 runtime/mod-backup-*/
 runtime/*.err
 work/*

@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>Custom Item Workbench — Binding of Isaac: Repentance+</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="workbench-root" class="workbench-shell">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">◆</span>
+          <div>
+            <h1 class="brand-title">Custom Item Workbench</h1>
+            <p class="brand-subtitle">
+              Binding of Isaac: Repentance+ · Drafts, Validation &amp; Session Control
+            </p>
+          </div>
+        </div>
+
+        <nav id="actions-bar" class="actions-bar" aria-label="Workbench actions">
+          <button
+            type="button"
+            id="save-draft-btn"
+            class="action-btn action-btn-primary"
+            data-action="save-draft"
+            title="Save a new draft or append an immutable revision"
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
+            id="generate-btn"
+            class="action-btn action-btn-primary"
+            data-action="generate"
+            title="Author spec, XML, Lua, and art into a new immutable revision"
+          >
+            Generate
+          </button>
+          <button
+            type="button"
+            id="validate-btn"
+            class="action-btn"
+            data-action="validate"
+            title="Run offline Lua, XML, spec, manifest, and image validators"
+          >
+            Validate
+          </button>
+          <button
+            type="button"
+            id="sync-btn"
+            class="action-btn"
+            data-action="sync"
+            title="Validate and sync allowlisted custom item files to the installed mod"
+          >
+            Sync
+          </button>
+          <button
+            type="button"
+            id="reload-btn"
+            class="action-btn"
+            data-action="reload"
+            title="Inspect REPENTOGON luamod or restart guidance for this package"
+          >
+            Reload
+          </button>
+          <button
+            type="button"
+            id="launch-btn"
+            class="action-btn"
+            data-action="launch"
+            title="Start the official REPENTOGON launcher (never selects a save slot)"
+          >
+            Launch
+          </button>
+          <button
+            type="button"
+            id="open-log-btn"
+            class="action-btn"
+            data-action="open-log"
+            title="Open Binding of Isaac log.txt"
+          >
+            Open log
+          </button>
+        </nav>
+      </header>
+
+      <div class="banner-stack">
+        <div
+          id="status-error-banner"
+          class="error-banner"
+          role="alert"
+          hidden
+        ></div>
+        <div
+          id="draft-error-banner"
+          class="error-banner"
+          role="alert"
+          hidden
+        ></div>
+      </div>
+
+      <main class="pane-grid">
+        <!-- Left Pane: Drafts & Revisions -->
+        <section
+          class="pane pane-drafts"
+          data-pane="drafts"
+          data-drafts-loaded="false"
+          aria-labelledby="drafts-heading"
+        >
+          <div class="pane-header">
+            <div>
+              <h2 id="drafts-heading" class="pane-title">Drafts &amp; Revisions</h2>
+              <p class="pane-caption">Local item drafts consume no item IDs or art slots.</p>
+            </div>
+            <div class="pane-header-actions">
+              <span id="drafts-count" class="count-pill">0</span>
+              <button
+                type="button"
+                id="new-draft-btn"
+                class="inline-btn"
+                data-action="new-draft"
+                title="Start a fresh unsaved item draft"
+              >
+                New draft
+              </button>
+            </div>
+          </div>
+
+          <div class="pane-body drafts-pane-body">
+            <div id="drafts-loading" class="state-card" data-drafts-state="loading" hidden>
+              <p class="state-title">Loading drafts…</p>
+              <p class="state-detail">Reading local workbench revisions.</p>
+            </div>
+
+            <div id="drafts-error" class="state-card state-card-error" data-drafts-state="error" hidden>
+              <p class="state-title">Could not load drafts</p>
+              <p id="drafts-error-message" class="state-detail"></p>
+              <button type="button" id="drafts-retry-btn" class="inline-btn">Retry</button>
+            </div>
+
+            <div id="drafts-empty" class="state-card" data-drafts-state="empty">
+              <p class="state-title">No saved drafts yet</p>
+              <p class="state-detail">
+                Author a title, prompt, quality, item type, and notes in the center pane,
+                then click Save draft to create immutable revision 1.
+              </p>
+              <button
+                type="button"
+                id="empty-new-draft-btn"
+                class="inline-btn"
+              >
+                New draft
+              </button>
+            </div>
+
+            <ul id="drafts-list" class="drafts-list" hidden></ul>
+
+            <section
+              id="revisions-section"
+              class="revisions-section"
+              aria-labelledby="revisions-heading"
+              hidden
+            >
+              <div class="revisions-header">
+                <div>
+                  <h3 id="revisions-heading" class="revisions-title">Revision History</h3>
+                  <p id="selected-draft-id" class="revisions-subtitle"></p>
+                </div>
+                <span id="revisions-count" class="count-pill">0</span>
+              </div>
+              <ul id="revisions-list" class="revisions-list"></ul>
+            </section>
+          </div>
+        </section>
+
+        <!-- Center Pane: Title, Prompt, Refinement, Quality, Type, Notes, Generation & Validation Status -->
+        <section
+          class="pane pane-editor"
+          data-pane="editor"
+          aria-labelledby="editor-heading"
+        >
+          <div class="pane-header">
+            <div>
+              <h2 id="editor-heading" class="pane-title">Item Design</h2>
+              <p class="pane-caption">Author custom collectible intent and persist immutable local revisions.</p>
+            </div>
+            <span id="editor-revision-pill" class="milestone-tag">New draft</span>
+          </div>
+
+          <div class="pane-body editor-stack">
+            <div
+              id="revision-banner"
+              class="revision-banner"
+              data-revision-mode="new"
+            >
+              <div class="revision-banner-copy">
+                <span id="revision-banner-text">
+                  Unsaved draft — click Save draft to write immutable rev-0001.
+                </span>
+                <span id="dirty-indicator" class="dirty-pill" hidden>Unsaved edits</span>
+              </div>
+              <button
+                type="button"
+                id="jump-latest-btn"
+                class="inline-btn"
+                hidden
+              >
+                View latest
+              </button>
+            </div>
+
+            <div class="field-group">
+              <label for="draft-title" class="field-label">Working title</label>
+              <input
+                id="draft-title"
+                type="text"
+                class="text-input text-input-single"
+                maxlength="200"
+                placeholder="Optional working title (defaults to prompt snippet)…"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="draft-prompt" class="field-label">Item prompt</label>
+              <textarea
+                id="draft-prompt"
+                class="text-input"
+                rows="4"
+                placeholder="Describe an original Binding of Isaac item (e.g., an active tool that cracks a room wall or fires arched arrows)…"
+              ></textarea>
+            </div>
+
+            <div class="field-group">
+              <label for="draft-refinement" class="field-label">Refinement &amp; mechanic notes</label>
+              <textarea
+                id="draft-refinement"
+                class="text-input"
+                rows="3"
+                placeholder="Clarify charge rules, drawbacks, synergy boundaries, or visual direction…"
+              ></textarea>
+            </div>
+
+            <div class="controls-row">
+              <div class="field-group">
+                <span class="field-label" id="quality-label">Quality (0–4)</span>
+                <div
+                  id="quality-group"
+                  class="segmented-group"
+                  role="radiogroup"
+                  aria-labelledby="quality-label"
+                >
+                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-quality="0">Q0</button>
+                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-quality="1">Q1</button>
+                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-quality="2">Q2</button>
+                  <button type="button" class="seg-btn is-active" role="radio" aria-checked="true" data-quality="3">Q3</button>
+                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-quality="4">Q4</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <span class="field-label" id="item-type-label">Item type</span>
+                <div
+                  id="item-type-group"
+                  class="segmented-group"
+                  role="radiogroup"
+                  aria-labelledby="item-type-label"
+                >
+                  <button
+                    type="button"
+                    class="seg-btn is-active"
+                    role="radio"
+                    aria-checked="true"
+                    data-item-type="passive"
+                  >
+                    Passive
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    role="radio"
+                    aria-checked="false"
+                    data-item-type="active"
+                  >
+                    Active
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="controls-row art-controls-row">
+              <div class="field-group">
+                <span class="field-label" id="custom-tears-label">Tear art</span>
+                <label class="checkbox-toggle" for="draft-custom-tears">
+                  <input
+                    id="draft-custom-tears"
+                    type="checkbox"
+                    class="checkbox-input"
+                  />
+                  <span class="checkbox-copy">
+                    Custom tears
+                    <span class="checkbox-hint">(002.000_tear.anm2)</span>
+                  </span>
+                </label>
+              </div>
+
+              <div class="field-group">
+                <label for="art-backend-select" class="field-label">Art backend</label>
+                <select id="art-backend-select" class="select-input">
+                  <option value="placeholder" selected>Placeholder (offline)</option>
+                  <option value="comfyui">ComfyUI (local)</option>
+                  <option value="nebius">Nebius (API)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="controls-row author-controls-row">
+              <div class="field-group">
+                <label for="author-mode-select" class="field-label">Authoring provider</label>
+                <select id="author-mode-select" class="select-input">
+                  <option value="template" selected>Template (offline deterministic)</option>
+                  <option value="model">Model (optional API)</option>
+                </select>
+              </div>
+
+              <div class="field-group">
+                <span class="field-label">Human Lua review gate</span>
+                <div class="review-gate-summary">
+                  <span
+                    id="review-status-badge"
+                    class="phase-pill"
+                    data-review-state="sample"
+                  >
+                    Sample (reviewed)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="draft-notes" class="field-label">Notes</label>
+              <textarea
+                id="draft-notes"
+                class="text-input text-input-compact"
+                rows="3"
+                placeholder="Design rationale, Save File 2/3 test reminders, or open questions…"
+              ></textarea>
+            </div>
+
+            <section
+              id="generation-validation-status"
+              class="status-panel"
+              aria-labelledby="pipeline-status-heading"
+            >
+              <div class="status-panel-header">
+                <h3 id="pipeline-status-heading" class="panel-heading">
+                  Generation &amp; Validation Status
+                </h3>
+                <span
+                  id="validation-overall-badge"
+                  class="phase-pill"
+                  data-validation-state="idle"
+                >
+                  Not run
+                </span>
+              </div>
+              <p id="validation-package-meta" class="panel-note">
+                Click Validate to run offline Lua 5.4, XML, spec, manifest, and image checks (defaults to sample package ember-charm).
+              </p>
+              <div class="pipeline-grid">
+                <div class="pipeline-step">
+                  <span class="pipeline-name">Spec</span>
+                  <span id="pipeline-spec-state" class="pipeline-state">Ready</span>
+                </div>
+                <div class="pipeline-step">
+                  <span class="pipeline-name">Art &amp; Tears</span>
+                  <span id="pipeline-art-state" class="pipeline-state">Ready</span>
+                </div>
+                <div class="pipeline-step">
+                  <span class="pipeline-name">Lua Module</span>
+                  <span id="pipeline-lua-state" class="pipeline-state">Ready</span>
+                </div>
+                <div class="pipeline-step">
+                  <span class="pipeline-name">Offline Validation</span>
+                  <span id="pipeline-validation-state" class="pipeline-state">Ready</span>
+                </div>
+              </div>
+              <ul id="validation-checks-list" class="validation-checks-list" hidden></ul>
+              <pre id="validation-errors-box" class="code-box validation-errors-box" hidden></pre>
+            </section>
+          </div>
+        </section>
+
+        <!-- Right Pane: Preview, Code, XML, Scenario, Logs -->
+        <section
+          class="pane pane-preview"
+          data-pane="preview"
+          aria-labelledby="preview-heading"
+        >
+          <div class="pane-header">
+            <div>
+              <h2 id="preview-heading" class="pane-title">Item Package Preview</h2>
+              <p class="pane-caption">Card, sprites, Lua, XML summary, test scenario, and log results.</p>
+            </div>
+            <span class="safety-note">Test on Save File 2 or 3 only</span>
+          </div>
+
+          <div class="pane-body preview-stack">
+            <article id="preview-item-card" class="item-card">
+              <div class="item-card-top">
+                <div>
+                  <h3 id="card-title" class="item-card-title">Untitled Custom Item</h3>
+                  <p id="card-description" class="item-card-desc">
+                    Enter a prompt in the center pane to preview your draft card.
+                  </p>
+                </div>
+                <div class="item-card-badges">
+                  <span id="card-quality-badge" class="meta-badge">Q3</span>
+                  <span id="card-type-badge" class="meta-badge">Passive</span>
+                </div>
+              </div>
+              <p id="card-refinement-preview" class="item-card-notes">
+                No refinement notes yet.
+              </p>
+              <p id="card-notes-preview" class="item-card-subnotes" hidden></p>
+            </article>
+
+            <div id="package-preview-bar" class="package-preview-bar" hidden>
+              <span id="package-preview-label" class="package-preview-label"></span>
+              <span id="package-preview-badge" class="phase-pill" data-validation-state="idle">Not validated</span>
+            </div>
+
+            <section
+              id="session-feedback-panel"
+              class="status-panel session-panel"
+              data-session-tone="idle"
+              aria-labelledby="session-feedback-title"
+            >
+              <div class="status-panel-header">
+                <h3 id="session-feedback-title" class="panel-heading">
+                  Sync, Reload &amp; Session Guidance
+                </h3>
+                <span
+                  id="session-feedback-badge"
+                  class="phase-pill"
+                  data-session-tone="idle"
+                >
+                  Ready
+                </span>
+              </div>
+              <p id="session-feedback-message" class="panel-note">
+                Click Sync to copy validated allowlisted files, Reload for luamod / restart steps, Launch to start REPENTOGON, or Open log to inspect log.txt.
+              </p>
+              <div id="reload-command-box" class="reload-command-box" hidden>
+                <code id="reload-command-text" class="reload-command-text"></code>
+                <button
+                  type="button"
+                  id="copy-reload-cmd-btn"
+                  class="inline-btn"
+                  title="Copy luamod command to clipboard"
+                >
+                  Copy
+                </button>
+              </div>
+              <ol id="session-steps-list" class="session-steps-list" hidden></ol>
+              <ul id="session-files-list" class="session-files-list" hidden></ul>
+              <p id="session-save-safety" class="session-safety-note">
+                Save File 2 or 3 only — never use Save File 1; the workbench never selects or modifies save slots.
+              </p>
+            </section>
+
+            <section
+              id="art-preview-panel"
+              class="status-panel art-panel"
+              data-art-state="idle"
+              aria-labelledby="art-preview-heading"
+            >
+              <div class="status-panel-header">
+                <h3 id="art-preview-heading" class="panel-heading">
+                  Art &amp; Regular-Tear Preview
+                </h3>
+                <div class="art-panel-actions">
+                  <span
+                    id="art-status-badge"
+                    class="phase-pill"
+                    data-art-state="idle"
+                  >
+                    Idle
+                  </span>
+                  <button
+                    type="button"
+                    id="generate-art-btn"
+                    class="inline-btn inline-btn-accent"
+                    data-action="generate-art"
+                    title="Generate a 32×32 isolated icon and optional 256×64 regular-tear atlas"
+                  >
+                    Generate art
+                  </button>
+                </div>
+              </div>
+              <p id="art-status-message" class="panel-note">
+                Choose an art backend (default: placeholder) and click Generate art to render a 32×32 icon and optional 256×64 regular-tear atlas.
+              </p>
+
+              <div class="art-preview-grid">
+                <div id="preview-icon" class="art-box">
+                  <div class="art-box-header">
+                    <span class="art-box-title">Icon preview</span>
+                    <span id="preview-icon-meta" class="art-box-meta">32×32 PNG</span>
+                  </div>
+                  <div id="preview-icon-stage" class="sprite-stage" aria-label="Icon preview">
+                    <span class="sprite-placeholder">No icon</span>
+                  </div>
+                </div>
+
+                <div id="preview-tear" class="art-box">
+                  <div class="art-box-header">
+                    <span class="art-box-title">Tear preview</span>
+                    <span id="preview-tear-meta" class="art-box-meta">002.000_tear.anm2</span>
+                  </div>
+                  <div id="preview-tear-stage" class="sprite-stage" aria-label="Tear preview">
+                    <span class="sprite-placeholder">Regular tear (off)</span>
+                  </div>
+                </div>
+              </div>
+
+              <p id="art-tear-summary" class="art-tear-summary" hidden></p>
+            </section>
+
+            <div class="inspector-section">
+              <div class="review-toolbar">
+                <label class="review-checkbox-label" for="human-review-checkbox">
+                  <input
+                    id="human-review-checkbox"
+                    type="checkbox"
+                    class="checkbox-input"
+                  />
+                  <span>I have reviewed this Lua and spec</span>
+                </label>
+                <div class="review-toolbar-actions">
+                  <span id="review-status-note" class="review-status-note">
+                    Hand-authored sample (reviewed)
+                  </span>
+                  <button
+                    type="button"
+                    id="save-edits-btn"
+                    class="inline-btn inline-btn-accent"
+                    data-action="save-edits"
+                    title="Validate edited Spec, XML, and Lua and store a new immutable revision"
+                  >
+                    Save edited revision
+                  </button>
+                </div>
+              </div>
+
+              <div class="tab-bar" role="tablist" aria-label="Package inspector tabs">
+                <button
+                  type="button"
+                  class="tab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-spec"
+                  data-tab="spec"
+                >
+                  Spec
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn is-active"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="panel-lua"
+                  data-tab="lua"
+                >
+                  Lua
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-xml"
+                  data-tab="xml"
+                >
+                  XML summary
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-scenario"
+                  data-tab="scenario"
+                >
+                  Test scenario
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-logs"
+                  data-tab="logs"
+                >
+                  Log results
+                </button>
+              </div>
+
+              <div id="panel-spec" class="tab-panel" role="tabpanel" data-tab-panel="spec" hidden>
+                <textarea
+                  id="spec-editor"
+                  class="code-box code-editor"
+                  rows="14"
+                  spellcheck="false"
+                  aria-label="Item spec JSON editor"
+                >{}</textarea>
+              </div>
+
+              <div id="panel-lua" class="tab-panel is-active" role="tabpanel" data-tab-panel="lua">
+                <textarea
+                  id="lua-code-box"
+                  class="code-box code-editor"
+                  rows="14"
+                  spellcheck="false"
+                  aria-label="Item Lua module editor"
+                >-- No Lua module loaded yet.
+-- Click Generate to author a custom item or Validate to inspect ember-charm.</textarea>
+              </div>
+
+              <div id="panel-xml" class="tab-panel" role="tabpanel" data-tab-panel="xml" hidden>
+                <textarea
+                  id="xml-summary-box"
+                  class="code-box code-editor"
+                  rows="6"
+                  spellcheck="false"
+                  aria-label="Item XML editor"
+                >&lt;!-- Pending item package --&gt;
+&lt;passive name="Untitled Custom Item" quality="3" gfx="placeholder.png" /&gt;</textarea>
+              </div>
+
+              <div id="panel-scenario" class="tab-panel" role="tabpanel" data-tab-panel="scenario" hidden>
+                <div id="scenario-content" class="scenario-box">
+                  <p class="scenario-heading">Live Test Scenario (Save File 2 or 3)</p>
+                  <p class="scenario-detail">
+                    No test scenario declared yet. Click Validate to inspect the sample item
+                    package test scenario and verification checks.
+                  </p>
+                </div>
+              </div>
+
+              <div id="panel-logs" class="tab-panel" role="tabpanel" data-tab-panel="logs" hidden>
+                <div id="log-scenario-panel" class="log-scenario-panel" data-scenario-status="idle">
+                  <div class="log-scenario-header">
+                    <div class="log-scenario-title-group">
+                      <p class="scenario-heading">Live Scenario &amp; Log Results</p>
+                      <span id="log-revision-badge" class="milestone-tag">No revision selected</span>
+                    </div>
+                    <div class="log-scenario-actions">
+                      <span
+                        id="log-parsed-status"
+                        class="phase-pill"
+                        data-scenario-status="idle"
+                      >
+                        Not scanned
+                      </span>
+                      <button
+                        type="button"
+                        id="scan-log-scenario-btn"
+                        class="inline-btn inline-btn-accent"
+                        data-action="scan-log"
+                        title="Read Isaac log.txt (read-only) for structured events and Lua errors on this revision"
+                      >
+                        Scan Isaac log
+                      </button>
+                    </div>
+                  </div>
+
+                  <div id="log-env-meta" class="log-env-meta">
+                    <span class="log-meta-chip">
+                      <span class="log-meta-key">Game</span>
+                      <span id="log-game-version" class="log-meta-val">Unknown</span>
+                    </span>
+                    <span class="log-meta-chip">
+                      <span class="log-meta-key">REPENTOGON</span>
+                      <span id="log-repentogon-version" class="log-meta-val">Unknown</span>
+                    </span>
+                  </div>
+
+                  <p id="log-scan-message" class="panel-note">
+                    Click Scan Isaac log to inspect log.txt (read-only) for structured scenario events and truncated Lua errors on the active revision. Offline tests and Ack() never count as live acceptance.
+                  </p>
+
+                  <pre
+                    id="log-truncated-error"
+                    class="code-box validation-errors-box"
+                    hidden
+                  ></pre>
+
+                  <ul id="log-events-list" class="log-events-list" hidden></ul>
+
+                  <div class="log-record-form">
+                    <p class="log-sub-heading">Record Live Acceptance (Save File 2 or 3 only)</p>
+                    <div class="log-form-row">
+                      <div class="field-group">
+                        <label for="log-save-slot-select" class="field-label">Save slot</label>
+                        <select id="log-save-slot-select" class="select-input">
+                          <option value="2" selected>Save File 2</option>
+                          <option value="3">Save File 3</option>
+                        </select>
+                      </div>
+                      <div class="field-group">
+                        <label for="log-status-select" class="field-label">Scenario status</label>
+                        <select id="log-status-select" class="select-input">
+                          <option value="pass">pass</option>
+                          <option value="fail">fail</option>
+                          <option value="blocked" selected>blocked</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="field-group">
+                      <label for="log-observed-result" class="field-label">Observed result</label>
+                      <textarea
+                        id="log-observed-result"
+                        class="text-input text-input-compact"
+                        rows="2"
+                        placeholder="Record observed in-game behavior on Save File 2 or 3 (collision, visuals, Continue)…"
+                      ></textarea>
+                    </div>
+                    <div class="log-form-actions">
+                      <span class="safety-note">Save File 1 is strictly forbidden</span>
+                      <button
+                        type="button"
+                        id="record-scenario-btn"
+                        class="inline-btn inline-btn-accent"
+                        data-action="record-scenario"
+                      >
+                        Record live result
+                      </button>
+                    </div>
+                    <p id="log-form-error" class="log-form-error" role="alert" hidden></p>
+                  </div>
+
+                  <div class="log-saved-section">
+                    <div class="log-saved-header">
+                      <span class="log-sub-heading">Saved Reports for Revision</span>
+                      <span id="log-saved-count" class="count-pill">0</span>
+                    </div>
+                    <p id="log-saved-empty" class="scenario-detail">
+                      No live acceptance reports recorded for this revision yet.
+                    </p>
+                    <ul id="log-saved-results-list" class="log-saved-results-list" hidden></ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer
+        id="status-bar"
+        class="status-bar"
+        data-status-loaded="false"
+        aria-label="System status"
+      >
+        <div class="status-badges">
+          <div class="status-badge" data-status-badge="app" data-state="loading" title="Workbench desktop app">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label">App</span>
+            <span class="status-value">Loading…</span>
+          </div>
+
+          <div class="status-badge" data-status-badge="bridge" data-state="loading" title="Local Node bridge">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label">Bridge</span>
+            <span class="status-value">Checking…</span>
+          </div>
+
+          <div class="status-badge" data-status-badge="isaac" data-state="loading" title="Binding of Isaac process">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label">Isaac</span>
+            <span class="status-value">Checking…</span>
+          </div>
+
+          <div class="status-badge" data-status-badge="sync" data-state="loading" title="Installed mod sync state">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label">Mod Sync</span>
+            <span class="status-value">Checking…</span>
+          </div>
+
+          <div class="status-badge" data-status-badge="reload" data-state="loading" title="Reload or restart requirement">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label">Reload / Restart</span>
+            <span class="status-value">Checking…</span>
+          </div>
+        </div>
+
+        <div class="status-meta">
+          <span id="status-checked-at" class="checked-at">Not checked yet</span>
+          <button type="button" id="refresh-status-btn" class="refresh-btn">
+            Refresh
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0-beta.1",
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "setup": "node scripts/setup/cli.mjs install",
     "setup:inspect": "node scripts/setup/cli.mjs inspect",
@@ -16,6 +18,7 @@
     "runtime:package": "node scripts/package-runtime.mjs",
     "test:setup": "node --test scripts/setup.test.mjs scripts/release.test.mjs scripts/runtime-install.test.mjs",
     "bridge": "node bridge/server.mjs",
+    "workbench": "electron desktop/main.mjs",
     "mod:sync": "node bridge/sync-mod.mjs",
     "aisaac:prepare": "node demo/live-sprite-swap/scripts/generate_aisaac_assets.mjs",
     "characters:art": "node demo/live-sprite-swap/scripts/generate_character_art.mjs",
@@ -33,7 +36,7 @@
     "powers:batch": "node scripts/power-diversity.mjs --enforce-gates",
     "vanilla:audit": "node scripts/vanilla-audit/cli.mjs",
     "acceptance:live": "node scripts/conditional-acceptance.mjs",
-    "test": "npm run conditions:check && npm run effects:check && npm run powers:check && node --test bridge/*.test.mjs native/*.test.mjs native/stage1/*.test.mjs native/ipc/*.test.mjs scripts/*.test.mjs scripts/vanilla-audit/*.test.mjs",
+    "test": "npm run conditions:check && npm run effects:check && npm run powers:check && node --test bridge/*.test.mjs desktop/*.test.mjs native/*.test.mjs native/stage1/*.test.mjs native/ipc/*.test.mjs scripts/*.test.mjs scripts/vanilla-audit/*.test.mjs",
     "native:prepare": "node native/stage1/prepare.mjs",
     "ipc:prepare": "node native/ipc/prepare.mjs",
     "art:prepare": "node native/ipc/prepare-art-slots.mjs",
@@ -45,6 +48,7 @@
     "sharp": "^0.34.5"
   },
   "devDependencies": {
+    "electron": "^45.8.2",
     "wasmoon": "^1.16.0"
   }
 }

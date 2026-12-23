@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tboi-agent.local/schemas/item-spec.schema.json",
+  "title": "Custom Isaac Item Spec",
+  "description": "Strict specification contract for a load-time custom Binding of Isaac item package.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "itemId",
+    "name",
+    "description",
+    "quality",
+    "itemType",
+    "tags",
+    "hasCustomTears",
+    "callbacksNeeded",
+    "requiredApis",
+    "gameplaySummary",
+    "testScenario"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version for custom item specs."
+    },
+    "itemId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{1,47}$",
+      "description": "Stable lowercase slug identifying the custom item package."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Display name shown in-game (also capped at 64 UTF-8 bytes in JS validation)."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Short pickup subtitle shown in-game (also capped at 64 UTF-8 bytes in JS validation)."
+    },
+    "quality": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4,
+      "description": "Isaac collectible quality tier (0 through 4)."
+    },
+    "itemType": {
+      "type": "string",
+      "enum": [
+        "passive",
+        "active"
+      ],
+      "description": "Collectible type."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Descriptive tags categorizing the item."
+    },
+    "hasCustomTears": {
+      "type": "boolean",
+      "description": "Whether the item requires custom tear art and a fire-tear callback."
+    },
+    "callbacksNeeded": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Isaac ModCallbacks names required by the item Lua module."
+    },
+    "requiredApis": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Isaac/REPENTOGON APIs and host capabilities required by the item."
+    },
+    "gameplaySummary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Concise human-readable description of intended gameplay behavior."
+    },
+    "testScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setup",
+        "action",
+        "expected"
+      ],
+      "properties": {
+        "setup": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Initial run state on Save File 2 or 3."
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Steps to acquire and exercise the item."
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Observable behavior proving the scenario passed."
+        },
+        "continueCheck": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional verification steps after exiting and continuing the run."
+        }
+      },
+      "description": "Live disposable-save verification scenario."
+    },
+    "maxCharges": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 12,
+      "description": "Optional charge count for active items (0 through 12)."
+    },
+    "cacheFlags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Optional items.xml cache flags (e.g. damage, firedelay, speed)."
+    },
+    "tearAssets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "atlas": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Package-relative POSIX path to the tear sprite sheet (e.g. tear.png)."
+        },
+        "anm2": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Package-relative POSIX path to the tear ANM2 file (e.g. tear.anm2)."
+        }
+      },
+      "description": "Optional custom tear asset paths relative to the package root."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "itemType": {
+            "const": "active"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "callbacksNeeded": {
+            "contains": {
+              "const": "MC_USE_ITEM"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hasCustomTears": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "callbacksNeeded": {
+            "contains": {
+              "const": "MC_POST_FIRE_TEAR"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

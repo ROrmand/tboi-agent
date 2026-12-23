@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "itemId": "ember_charm",
+  "name": "Ember Charm",
+  "description": "Warmth beneath the ribs",
+  "quality": 2,
+  "itemType": "passive",
+  "tags": [
+    "damage",
+    "fire",
+    "sample"
+  ],
+  "hasCustomTears": false,
+  "callbacksNeeded": [
+    "MC_EVALUATE_CACHE"
+  ],
+  "requiredApis": [
+    "EntityPlayer:AddCacheFlags",
+    "CacheFlag.CACHE_DAMAGE"
+  ],
+  "cacheFlags": [
+    "damage"
+  ],
+  "gameplaySummary": "A warm ember talisman that grants a flat +0.5 damage up while held.",
+  "testScenario": {
+    "setup": "Start a disposable Save File 2 or 3 run as Isaac and note baseline Damage.",
+    "action": "Give Ember Charm via the debug console and trigger a cache evaluation.",
+    "expected": "Player Damage increases by +0.5 and Ember Charm appears in the inventory with its custom icon.",
+    "continueCheck": "Exit to menu and Continue the run; Ember Charm remains in inventory and the +0.5 Damage bonus persists."
+  }
+}

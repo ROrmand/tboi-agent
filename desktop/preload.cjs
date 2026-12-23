@@ -1,0 +1,22 @@
+"use strict";
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("workbenchApi", Object.freeze({
+  getStatus: (packageDir) => ipcRenderer.invoke("workbench:get-status", packageDir),
+  listDrafts: () => ipcRenderer.invoke("workbench:list-drafts"),
+  getDraft: (draftId) => ipcRenderer.invoke("workbench:get-draft", draftId),
+  createDraft: (input) => ipcRenderer.invoke("workbench:create-draft", input),
+  saveRevision: (draftId, input) => ipcRenderer.invoke("workbench:save-revision", draftId, input),
+  validatePackage: (packageDir) => ipcRenderer.invoke("workbench:validate-package", packageDir),
+  inspectPackage: (packageDir) => ipcRenderer.invoke("workbench:inspect-package", packageDir),
+  syncPackage: (packageDirOrOptions) => ipcRenderer.invoke("workbench:sync-package", packageDirOrOptions),
+  getReloadGuidance: (packageDir) => ipcRenderer.invoke("workbench:reload-guidance", packageDir),
+  launchRepentogon: () => ipcRenderer.invoke("workbench:launch-repentogon"),
+  openLog: () => ipcRenderer.invoke("workbench:open-log"),
+  generateArt: (input) => ipcRenderer.invoke("workbench:generate-art", input),
+  authorItem: (input) => ipcRenderer.invoke("workbench:author-item", input),
+  saveAuthoredEdits: (input) => ipcRenderer.invoke("workbench:save-authored-edits", input),
+  inspectLogScenario: (input) => ipcRenderer.invoke("workbench:inspect-log-scenario", input),
+  recordScenarioResult: (input) => ipcRenderer.invoke("workbench:record-scenario-result", input),
+}));
