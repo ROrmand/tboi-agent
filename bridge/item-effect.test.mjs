@@ -89,3 +89,107 @@ test("missing Lua reports a safe error without the package path", async (t) => {
   const check = await fixture(t);
   await assert.rejects(check(null, "stat_up"), { message: "Cannot read item.lua to verify the item effect." });
 });
+
+const surface = {
+  callbacks: ["MC_USE_ITEM", "MC_EVALUATE_CACHE"],
+  apis: ["Isaac.Spawn", "Entity:ToProjectile", "Entity:GetSprite", "EntityPlayer:AddHearts",
+    "Entity:AddPoison", "Entity:TakeDamage", "EntityPlayer.CanFly", "EntityPlayer:HasCollectible",
+    "Sprite:Load", "Sprite:Play", "Game", "Vector", "EntityRef", "Room:DestroyGrid", "Mod:SaveData"],
+  constants: ["EntityType.ENTITY_TEAR", "CacheFlag.CACHE_FLYING"],
+};
+
+const potion = `local Item = {}
+local PATH = "gfx/effects/custom/potion/projectile.anm2"
+local function poison(enemy, player)
+  enemy:AddPoison(EntityRef(player), 60, 2)
+end
+function Item.register(mod, id)
+  mod:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, usedId, rng, player)
+    if usedId ~= id then return end
+    local shot = Isaac.Spawn(EntityType.ENTITY_TEAR, 0, 0, player.Position, Vector(1, 0), player)
+    local sprite = shot:GetSprite()
+    sprite:Load(PATH, true)
+    sprite:Play("Idle", true)
+    player:AddHearts(1)
+    poison(shot, player)
+  end, id)
+end
+return Item`;
+
+const composition = {
+  callbacks: ["MC_USE_ITEM"], triggers: ["use"], actions: ["heal", "poison"],
+  apis: ["Isaac.Spawn", "EntityPlayer:AddHearts", "Entity:AddPoison"], assets: ["projectile"],
+};
+
+async function customFixture(t) {
+  const packageDir = await mkdtemp(path.join(os.tmpdir(), "custom-effect-"));
+  t.after(() => rm(packageDir, { recursive: true, force: true }));
+  return async (lua, changes = {}, spec = {}) => {
+    const intent = { effect: "custom", fidelity: "exact", composition, itemType: "active", ...changes };
+    await writeFile(path.join(packageDir, "item.lua"), lua);
+    await writeFile(path.join(packageDir, "spec.json"), JSON.stringify({
+      itemId: "potion", requiredApis: ["ModCallbacks.MC_USE_ITEM", "Sprite:Load", "Sprite:Play"],
+      effectAssets: [{ id: "projectile" }], ...spec,
+    }));
+    return assertItemEffect({ packageDir, intent, surface });
+  };
+}
+
+test("custom potion checks reachable helper calls, declarations and fidelity", async (t) => {
+  const check = await customFixture(t);
+  await check(potion);
+  await check(potion, { fidelity: "lookalike", gap: "Uses tears instead of bottles" });
+  await assert.rejects(check(potion, { fidelity: "lookalike", gap: " " }), /gap/);
+  await assert.rejects(check(potion, { composition: { ...composition, actions: [] } }), /actions/);
+  await assert.rejects(check(potion, {}, { requiredApis: ["Entity:TakeDamage"] }), /TakeDamage/);
+  await assert.rejects(check(potion.replace(/Isaac\.Spawn\(.*\)/, "Isaac.Spawn")), /Isaac\.Spawn/);
+  await assert.rejects(check(potion.replace("poison(shot, player)", "-- poison(shot, player)")), /AddPoison/);
+  await assert.rejects(check(potion.replace("mod:AddCallback", "other:AddCallback")), /inline/);
+  await assert.rejects(check(potion.replace("MC_USE_ITEM", "MC_FAKE")), /MC_FAKE/);
+  await assert.rejects(check(potion.replace("MC_USE_ITEM", "MC_EVALUATE_CACHE")), /MC_USE_ITEM/);
+});
+
+test("custom flight accepts a cache write but rejects art-only and read-only callbacks", async (t) => {
+  const check = await customFixture(t);
+  const lua = `local Item = {}
+    function Item.register(mod, id)
+      mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, player, flag)
+        if flag == CacheFlag.CACHE_FLYING and player:HasCollectible(id) then
+          player.CanFly = true
+        end
+      end)
+    end
+    return Item`;
+  const intent = { itemType: "passive", composition: {
+    callbacks: ["MC_EVALUATE_CACHE"], apis: ["EntityPlayer.CanFly"], actions: ["fly"],
+    triggers: ["cache"], assets: [],
+  } };
+  const spec = { effectAssets: [], requiredApis: ["EntityPlayer:HasCollectible", "CacheFlag.CACHE_FLYING"] };
+  await check(lua, intent, spec);
+  await assert.rejects(check(lua.replace("player.CanFly = true", "local flying = player.CanFly"), intent, spec), /gameplay/);
+  await assert.rejects(check(potion.replace("player:AddHearts(1)", "").replace("poison(shot, player)", ""),
+    { composition: { ...composition, apis: ["Isaac.Spawn"] } }), /gameplay/);
+});
+
+test("custom Lua checks all calls, ignoring quoted and commented text", async (t) => {
+  const check = await customFixture(t);
+  const inject = (line) => potion.replace("local shot", line + "\n    local shot");
+  await check(inject('local label = [==[os.execute("x")]==] --[=[mod:SaveData()]=]'));
+  for (const line of ["Isaac.Fake()", "player:Fake()", "Fake()", "os.execute('x')",
+    "mod:SaveData('x')", "local globals = _G", "room:DestroyGrid(0)", "require 'os'",
+    "player.FakeStat = 1", "local save = mod['SaveData']",
+    'Isaac["Fake"]()', "local bad = EntityType.ENTITY_FAKE"]) {
+    await assert.rejects(check(inject(line)), /unknown|unsafe|indirect/);
+  }
+  for (const fake of ["-- player:AddHearts(1)", 'local s = "player:AddHearts(1)"']) {
+    await assert.rejects(check(potion.replace("player:AddHearts(1)", fake)), /AddHearts/);
+  }
+});
+
+test("custom animations require the installed path and matching playback", async (t) => {
+  const check = await customFixture(t);
+  for (const lua of [potion.replace("potion/", "wrong/"), potion.replace("Idle", "Play"),
+    potion.replace("sprite:Play", "other:Play"), potion.replace("sprite:Load", "-- sprite:Load")]) {
+    await assert.rejects(check(lua), /sprite|Load|play/);
+  }
+});

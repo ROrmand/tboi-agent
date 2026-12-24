@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_FILES } from "./item-package.mjs";
+import { assertCustomEffect } from "./item-custom-effect.mjs";
 
 // After syntax validation, inspect the author's inline callback form without
 // executing generated code. Keep a sentinel for strings so tokens cannot join.
@@ -94,12 +95,21 @@ function hasEffect(code, { itemType, effect }) {
   });
 }
 
-export async function assertItemEffect({ packageDir, intent }) {
+export async function assertItemEffect({ packageDir, intent, surface }) {
   let source;
   try {
     source = await readFile(path.join(packageDir, PACKAGE_FILES.LUA), "utf8");
   } catch {
     throw new Error("Cannot read item.lua to verify the item effect.");
+  }
+  if (intent?.effect === "custom") {
+    let spec;
+    try {
+      spec = JSON.parse(await readFile(path.join(packageDir, PACKAGE_FILES.SPEC), "utf8"));
+    } catch {
+      throw new Error("Cannot read spec.json to verify the custom effect.");
+    }
+    return assertCustomEffect({ source, spec, intent, surface });
   }
   if (!intent || !hasEffect(luaCode(source).trim().replace(/;$/, ""), intent)) {
     throw new Error("Could not verify the requested gameplay effect in item.lua.");
