@@ -8,6 +8,21 @@ contextBridge.exposeInMainWorld("workbenchApi", Object.freeze({
   sendMessage: (input) => ipcRenderer.invoke("workbench:send-message", input),
   deleteItem: (itemId) => ipcRenderer.invoke("workbench:delete-item", itemId),
   syncItem: (itemId) => ipcRenderer.invoke("workbench:sync-item", itemId),
+  onArtStatus: (callback) => {
+    let pending = true;
+    const listener = (_event, message) => {
+      pending = false;
+      callback(message);
+    };
+    ipcRenderer.on("workbench:art-status", listener);
+    ipcRenderer.invoke("workbench:get-art-status").then(message => {
+      if (pending) callback(message);
+    });
+    return () => {
+      pending = false;
+      ipcRenderer.removeListener("workbench:art-status", listener);
+    };
+  },
   onProgress: (callback) => {
     const listener = (_event, message) => callback(message);
     ipcRenderer.on("workbench:progress", listener);

@@ -9,19 +9,14 @@ import {
 } from "./item-author.mjs";
 import { assertValidItemId, PACKAGE_FILES } from "./item-package.mjs";
 import { SUPPORTED_ART_BACKENDS } from "./workbench-art.mjs";
+import { buildEffectArt, normalizeArtNeeds } from "./effect-art.mjs";
+import { buildAssetNotes } from "./asset-notes.mjs";
 
 const EFFECTS = new Set(["arched_shot", "wall_spark", "planted_pulse", "stat_up", "damage_pulse"]);
 
 function checkIntent(intent) {
   if (!EFFECTS.has(intent?.effect)) {
     throw new ItemAuthorError("UNSUPPORTED_EFFECT", "This item mechanic is not supported yet.");
-  }
-  if (!Array.isArray(intent.artNeeds) || intent.artNeeds.some((asset) => {
-    if (typeof asset !== "string") return true;
-    if (/\b(icon|pedestal|collectible)\b/i.test(asset)) return false;
-    return !intent.hasCustomTears || !/\btears?\b/i.test(asset);
-  })) {
-    throw new ItemAuthorError("UNSUPPORTED_ART", "Only collectible icons and custom tear sprites are supported.");
   }
   if (typeof intent.hasCustomTears !== "boolean" ||
       !["active", "passive"].includes(intent.itemType) ||
@@ -43,6 +38,8 @@ function chatProvider(itemId, intent, modelClient) {
   const generate = async (method, request) => {
     const { spec, lua } = await model[method](request);
     spec.itemId = itemId;
+    // File declarations come exclusively from the packer, including on repairs.
+    delete spec.effectAssets;
     spec.name = intent.name;
     spec.description = intent.description;
     spec.gameplaySummary = intent.gameplaySummary;
@@ -67,6 +64,7 @@ export async function buildChatPackage({
 } = {}) {
   assertValidItemId(itemId);
   checkIntent(intent);
+  const assets = normalizeArtNeeds(intent);
   if (!SUPPORTED_ART_BACKENDS.includes(artBackend)) {
     throw new ItemAuthorError("UNSUPPORTED_ART", "Unsupported image backend.");
   }
@@ -98,6 +96,7 @@ export async function buildChatPackage({
       refinement,
       notes: [
         "Implement the complete inferred effect and player specifics in Lua. Never substitute generic bonuses.",
+        buildAssetNotes(itemId, assets),
         `Define local Item with id="${itemId}". Define function Item.register(mod, collectibleId) with inline mod:AddCallback(ModCallbacks.MC_..., function(...) ... end) handlers. End with return Item.`,
         itemType === "active"
           ? "Check usedId against collectibleId in MC_USE_ITEM. For pulses, assign Isaac.FindInRadius(origin, radius, EntityPartition.ENEMY) to a local, iterate with ipairs and call TakeDamage on vulnerable enemies. Use positive numeric literals for radius and damage."
@@ -108,6 +107,9 @@ export async function buildChatPackage({
       ].join(" "),
     },
     provider: chatProvider(itemId, intent, modelClient),
+    generateEffects: assets.length ? () => buildEffectArt({
+      assets, backend: artBackend, seed: `${draftId}:${revisionId}`, onProgress,
+    }) : undefined,
     artOptions: { prompt: [intent.artDirection, `${intent.artNeeds.join(", ")}. ${intent.gameplaySummary} ${message}`].filter(Boolean).join(" ") },
     artBackend,
     onProgress,

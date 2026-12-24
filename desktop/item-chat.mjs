@@ -25,7 +25,7 @@ function unsupportedEffect(message, malformed = false) {
 
 export function createItemChat({
   library, infer, build, checkEffect, install, uninstall, modelClient,
-  getBackend, getSession, smoke = false, rootDir = os.tmpdir(),
+  getBackend, ensureArt, getSession, smoke = false, rootDir = os.tmpdir(),
 }) {
   let migration;
   let busy = false;
@@ -69,10 +69,17 @@ export function createItemChat({
     if (!message || message.length > 4000) throw new Error("Enter an idea in 1–4000 characters.");
     const id = input.itemId;
     if (id != null) checkId(id);
+    onProgress("Checking Isaac and the item library");
     return change(async (targetModDir) => {
       const current = id == null ? null : await open(id);
+      if (input.references?.length) onProgress("Preparing reference pictures");
       const pictures = await prepareReferences(input.references);
-      onProgress("Reading your idea…");
+      const artBackend = await getBackend();
+      if (artBackend === "comfyui") {
+        onProgress("Checking ComfyUI readiness");
+        await ensureArt(onProgress);
+      }
+      onProgress("Inferring mechanics, quality and artwork");
       let previous = current?.intent ?? null;
       if (typeof previous === "string") {
         // Imported drafts predate structured intents. Recover context without a paid request.
@@ -96,18 +103,21 @@ export function createItemChat({
       const temp = await mkdtemp(path.join(rootDir, "item-chat-"));
       try {
         const packageDir = path.join(temp, "package");
-        onProgress("Building the item and its art…");
         await build({
           packageDir, itemId, intent, message, modelClient,
           onProgress(stage) {
-            const labels = { author: "Writing the effect…", art: "Drawing the item…", validate: "Checking the package…" };
-            if (labels[stage]) onProgress(labels[stage]);
+            const labels = {
+              author: "Writing item.lua and collectible XML",
+              art: "Preparing sprites with " + ({ comfyui: "ComfyUI", nebius: "Nebius", placeholder: "placeholder art" })[artBackend],
+              validate: "Validating Lua, XML, images and manifest",
+            };
+            onProgress(labels[stage] ?? stage);
           },
-          artBackend: await getBackend(),
+          artBackend,
         });
-        onProgress("Checking the effect…");
+        onProgress("Checking Lua callbacks against the requested effect");
         await checkEffect({ packageDir, intent });
-        onProgress("Installing…");
+        onProgress("Syncing the collectible and updating the mod registry");
         const { installed, message: guidance } = await install({ packageDir, intent, targetModDir });
         if (!installed && current) throw new Error(guidance || "The update could not be installed.");
         const messages = [
@@ -116,6 +126,7 @@ export function createItemChat({
             ...(pictures.length && { references: pictures.map(picture => picture.thumbnail) }) },
           { role: "assistant", content: [intent.gameplaySummary, guidance].filter(Boolean).join("\n\n") },
         ];
+        onProgress(installed ? "Saving the installed item to the library" : "Installation blocked · saving the local package");
         return await library.put({ itemId, packageDir, intent, messages, installed });
       } finally {
         await rm(temp, { recursive: true, force: true });

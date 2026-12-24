@@ -123,10 +123,14 @@ export function createItemLibrary({ rootDir }) {
       if (spec.itemId !== itemId) throw new Error("Package itemId mismatch");
       if (!manifestMatches) throw new ItemPackageError("INVALID_MANIFEST", "Package manifest mismatch");
       const { name, description, quality, itemType } = spec;
+      const effectPreviews = await Promise.all((spec.effectAssets ?? []).map(async ({ id, atlas }) => ({
+        id, dataUrl: `data:image/png;base64,${(await readFile(path.join(destination, atlas))).toString("base64")}`,
+      })));
       const record = {
         itemId, name, description, quality, itemType, updatedAt: updatedAt ?? new Date().toISOString(),
         iconDataUrl: `data:image/png;base64,${(await readFile(iconPath)).toString("base64")}`,
         intent, messages: chat(messages), installed,
+        ...(effectPreviews.length && { effectPreviews }),
       };
       await publish({ ...record, generation }, previous);
       return { ...record, packageDir: destination };

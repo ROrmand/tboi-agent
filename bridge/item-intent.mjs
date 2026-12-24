@@ -132,7 +132,7 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
         'For supported items use these exact JSON keys: "name", "description", "gameplaySummary", "itemType", "quality", "hasCustomTears", "charges", "artNeeds", "effect".',
         'Use "itemType":"active" for "effect" values "planted_pulse" or "damage_pulse", and "itemType":"passive" for "arched_shot", "wall_spark" or "stat_up".',
         "Keep name and description each <=64 UTF-8 bytes. Include all triggers, targets, timing, visuals and risks in gameplaySummary.",
-        "Use integer quality 0-4, boolean hasCustomTears, integer charges 0-12 (passive 0), and an artNeeds array starting with 'icon'. Add 'tear' for custom tears and list other required assets.",
+        "Use integer quality 0-4, boolean hasCustomTears, integer charges 0-12 (passive 0), and an artNeeds array starting with 'icon'. Add 'tear' for custom tears, 'projectile' for non-tear shots, 'placed_object' for planted devices and 'effect' for a spark, pulse or explosion. Describe their appearance in gameplaySummary.",
         "Arched Shot requires an arc. Wall Spark triggers on wall impact. A Spike is planted and pulses from that spot, lethal to the player if requested.",
         "Infer conservative quality for novel powers.",
         "Quality budgets by tier: " + JSON.stringify(capabilities.quality_budgets),

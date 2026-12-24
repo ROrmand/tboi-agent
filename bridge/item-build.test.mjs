@@ -42,7 +42,11 @@ test("chat uses model authoring and keeps inferred controls and specifics throug
       return request.kind === "draft" ? { ...draft, lua: "function broken(" } : draft;
     } },
   });
-  assert.deepEqual(stages, ["author", "art", "validate"]);
+  assert.deepEqual(stages, [
+    "author", "art", "Generating item icon", "validate",
+    "Repairing Lua and item data · attempt 1 of 2",
+    "Rechecking the repaired package",
+  ]);
   assert.equal(result.authoring.providerMode, "model");
   assert.equal(result.authoring.attempts, 2);
   assert.equal(result.validationReport.valid, true);

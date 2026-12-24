@@ -43,6 +43,7 @@ import { buildChatPackage } from "../bridge/item-build.mjs";
 import { assertItemEffect } from "../bridge/item-effect.mjs";
 import { installChatItem, uninstallChatItem } from "../bridge/item-install.mjs";
 import { createItemChat } from "./item-chat.mjs";
+import { createComfyLauncher } from "../bridge/comfy-launcher.mjs";
 import { collectWorkbenchStatus } from "./status.mjs";
 
 const isSmokeTest = process.argv.includes("--smoke-test");
@@ -896,6 +897,20 @@ async function handleRecordScenarioResult(rawInput = {}) {
   }
 }
 
+const comfy = createComfyLauncher();
+let artStatus = "";
+function reportArtStatus(message) {
+  artStatus = message;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("workbench:art-status", message);
+}
+
+async function warmArtServer() {
+  if (isSmokeTest || await configuredArtBackend() !== "comfyui") return;
+  if ((await detectIsaacProcesses()).state !== "closed") return;
+  await comfy.ensure(reportArtStatus);
+  reportArtStatus("");
+}
+
 const itemChat = createItemChat({
   rootDir: path.dirname(workbenchStore.baseDir),
   library: createItemLibrary({ rootDir: path.dirname(workbenchStore.baseDir) }),
@@ -906,6 +921,10 @@ const itemChat = createItemChat({
   uninstall: uninstallChatItem,
   modelClient: createHttpModelComplete(),
   getBackend: configuredArtBackend,
+  async ensureArt(onProgress) {
+    await comfy.ensure(onProgress);
+    reportArtStatus("");
+  },
   async getSession() {
     const { state } = await detectIsaacProcesses();
     return { state, targetModDir: (await resolveSessionPaths()).modDir };
@@ -913,6 +932,7 @@ const itemChat = createItemChat({
   smoke: isSmokeTest,
 });
 
+ipcMain.handle("workbench:get-art-status", () => artStatus);
 ipcMain.handle("workbench:list-items", () => itemChat.list());
 ipcMain.handle("workbench:open-item", (_event, itemId) => itemChat.open(itemId));
 ipcMain.handle("workbench:delete-item", (_event, itemId) => itemChat.remove(itemId));
@@ -969,6 +989,7 @@ app.whenReady().then(async () => {
     return;
   }
 
+  void warmArtServer().catch(error => reportArtStatus(sanitizeArtErrorMessage(error.message).slice(0, 240)));
   await mainWindow.loadFile(indexHtmlPath);
 
   app.on("activate", () => {

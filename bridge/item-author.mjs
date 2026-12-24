@@ -1034,6 +1034,7 @@ export async function authorItemPackage({
   maxErrorChars = DEFAULT_MAX_ERROR_CHARS,
   maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   artOptions = {},
+  generateEffects,
   onProgress,
 } = {}) {
   const normalizedInput = normalizeTrustedInput(input);
@@ -1077,17 +1078,22 @@ export async function authorItemPackage({
     backend: artBackend,
     seed: `${draftId || "draft"}:${revisionId || "rev"}`,
     ...artOptions,
+    onProgress,
   });
 
+  // Keep the same packed artwork across Lua repairs.
+  const effects = await generateEffects?.();
   const buildExtraFiles = (spec) => {
-    if (!art.tear || !spec?.hasCustomTears) return undefined;
-    return normalizeTearExtraFiles(
+    const tears = art.tear && spec?.hasCustomTears ? normalizeTearExtraFiles(
       {
         atlasBuffer: art.tear.atlasBuffer,
         anm2Xml: art.tear.anm2Xml,
       },
       spec,
-    );
+    ) : undefined;
+    if (!effects) return tears;
+    spec.effectAssets = effects.effectAssets;
+    return { ...tears, ...effects.extraFiles };
   };
 
   await onProgress?.("validate");
@@ -1122,6 +1128,7 @@ export async function authorItemPackage({
       ? validationReport.errors.length
       : 0;
 
+    await onProgress?.(`Repairing Lua and item data · attempt ${attempt} of ${safeMaxRepairSteps}`);
     const repairedRaw = await activeProvider.repair({
       input: normalizedInput,
       previousDraft: {
@@ -1136,6 +1143,7 @@ export async function authorItemPackage({
 
     currentDraft = enforceTrustedControlsOnDraft(repairedRaw, normalizedInput);
     attempts += 1;
+    await onProgress?.("Rechecking the repaired package");
 
     ({ manifest, validationReport } = await writeAndValidatePackage(
       targetPackageDir,
