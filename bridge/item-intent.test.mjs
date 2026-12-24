@@ -68,6 +68,41 @@ test("function clients can return fenced JSON and cannot silently substitute a g
   await assert.rejects(inferItemIntent({ message: spike, modelClient: () => burst }), /effect/);
 });
 
+test("model item types accept case and whitespace or infer an omitted type from a supported effect", async () => {
+  for (const message of ["Arched Shot", "Wall Spark", "Damage up", "Damage pulse", spike]) {
+    const expected = await inferItemIntent({ message });
+    const { itemType, ...rest } = expected;
+    for (const reply of [rest, { ...rest, itemType: `  ${itemType.toUpperCase()}\n` }]) {
+      const actual = await inferItemIntent({ message, modelClient: () => JSON.stringify(reply) });
+      assert.deepEqual(actual, expected);
+    }
+  }
+});
+
+test("explicit unsupported responses discard model fields and cannot revive a supported revision", async () => {
+  const previous = await inferItemIntent({ message: "Wall Spark" });
+  const message = "Make it a potion that rewinds time";
+  for (const reply of [{ effect: "unsupported" }, { effect: "unsupported", itemType: "potion", name: "Injected" }]) {
+    const result = await inferItemIntent({ message, previous, modelClient: () => reply });
+    assert.equal(result.effect, "unsupported");
+    assert.equal(result.name, "Custom Wish");
+    assert.ok(result.gameplaySummary.includes(message));
+    assert.equal(result.charges, 0);
+  }
+});
+
+test("type inference never repairs conflicts, unknown effects or other invalid fields", async () => {
+  const message = "Damage pulse";
+  const { itemType, ...rest } = await inferItemIntent({ message });
+  for (const invalid of [" Passive ", "potion", " ", null, 1]) {
+    await assert.rejects(inferItemIntent({ message, modelClient: () => ({ ...rest, charges: 0, itemType: invalid }) }), /itemType/);
+  }
+  for (const patch of [{ effect: "potion" }, { quality: "2" }, { charges: -1 }, { artNeeds: [] }]) {
+    await assert.rejects(inferItemIntent({ message, modelClient: () => ({ ...rest, ...patch }) }),
+      { code: "INVALID_ITEM_INTENT" });
+  }
+});
+
 test("unknown requests survive unsupported classification verbatim", async () => {
   const message = "Rewind the room exactly seven seconds when a key drops.";
   const unknown = await inferItemIntent({ message });
