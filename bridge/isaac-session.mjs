@@ -172,6 +172,9 @@ export async function detectIsaacProcesses(options = {}) {
       timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
     });
+    if (!/^"[^"]+","\d+"/m.test(stdout)) {
+      return formatProcessStatus({ state: "error", message: "No readable process list." });
+    }
     return formatProcessStatus(parseTasklistCsv(stdout));
   } catch (error) {
     return formatProcessStatus({

@@ -265,7 +265,7 @@ async function fileExists(filePath) {
   }
 }
 
-function getDeclaredTearAssetPaths(spec) {
+export function getDeclaredTearAssetPaths(spec) {
   const paths = [];
   if (isPlainObject(spec?.tearAssets)) {
     for (const key of ["atlas", "anm2"]) {
@@ -619,6 +619,13 @@ export async function buildPackageSyncEntries(packageDir) {
     });
   }
 
+  const entries = packageSyncTargets(itemId, declaredFiles, resolvedDir);
+  return validatePackageSyncEntries(entries, resolvedDir);
+}
+
+export function packageSyncTargets(itemId, declaredFiles, resolvedDir) {
+  assertValidItemId(itemId);
+  const manifestSource = path.join(resolvedDir, PACKAGE_FILES.MANIFEST);
   const rawEntries = [
     {
       sourcePath: path.join(resolvedDir, PACKAGE_FILES.LUA),
@@ -657,9 +664,13 @@ export async function buildPackageSyncEntries(packageDir) {
     });
   }
 
+  return rawEntries;
+}
+
+async function validatePackageSyncEntries(entries, resolvedDir) {
   const validated = [];
   const seenTargets = new Set();
-  for (const rawEntry of rawEntries) {
+  for (const rawEntry of entries) {
     const entry = validateSyncEntry(rawEntry);
     if (!isPathInside(resolvedDir, entry.sourcePath)) {
       throw new ItemPackageError(

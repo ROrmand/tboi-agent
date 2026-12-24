@@ -782,7 +782,7 @@ export function generateCustomItemsRegistryLua(customPackages = [], options = {}
   ].join("\n");
 }
 
-function assertSafeTargetModDir(targetModDir) {
+export function assertSafeTargetModDir(targetModDir) {
   if (typeof targetModDir !== "string" || !targetModDir.trim()) {
     throw new CustomItemsManifestError(
       "INVALID_TARGET_MOD_DIR",
@@ -869,10 +869,6 @@ export async function syncCustomCollectiblesToMod(
   const preserveInstalled = options.preserveInstalled === true;
   const shouldEnsureMainLuaLoader = options.ensureMainLuaLoader === true;
 
-  if (shouldMergeItemsXml) {
-    await assertIsaacClosedForItemsXmlMerge(options);
-  }
-
   const packageDirStrings = [];
   const descriptors = [];
 
@@ -951,6 +947,7 @@ export async function syncCustomCollectiblesToMod(
       );
     }
     mergedItemsXml = await mergeCustomItemsXml(baseItemsXml, effectiveDescriptors);
+    await assertIsaacClosedForItemsXmlMerge(options);
   }
 
   const syncResult = await syncCustomPackages(packageDirStrings, resolvedTarget, {
