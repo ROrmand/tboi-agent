@@ -132,7 +132,15 @@ footer { width: min(100% - 48px,760px); padding: 6px 0 28px }
 #composer:focus-within { box-shadow: 2px 4px 0 var(--ink) }
 textarea { background: transparent; outline: none !important; width: 100%; resize: none; border: 0; font-size: 16px; field-sizing: content; min-height: 52px; max-height: 22vh }
 textarea::placeholder,#progress { color: var(--muted) }
-#progress { font-size: 14px }
+#progress { font-size: 14px; margin-right: auto; overflow-wrap: anywhere }
+#attach { flex: none; border: 2px dashed; border-radius: 7px 5px 9px 6px }
+#picture-note { display: block; color: var(--muted); margin: 9px 0 }
+.pictures { display: flex; flex-wrap: wrap; gap: 12px }
+#messages .pictures { margin-top: 8px }
+.picture { position: relative; background: var(--paper); padding: 4px; border: 1px solid; box-shadow: 2px 2px 0 #38271c66 }
+.picture img { display: block; width: 60px; height: 60px; object-fit: contain }
+.picture button { position: absolute; top: -9px; right: -9px; padding: 0; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: white }
+.picture button:hover:enabled { background: var(--red); color: white }
 #send { font-size: 19px; padding: 8px 20px 11px; flex: none }
 #send span { font: bold 20px sans-serif }
 [role=alert],#delete { color: var(--red); font-weight: 600 }

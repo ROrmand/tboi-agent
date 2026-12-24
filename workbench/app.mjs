@@ -177,12 +177,30 @@ function timeLabel(value) {
     : date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+async function readPicture(file) {
+  if (file.size > 5 * 1024 * 1024) throw new Error("Each picture must be 5 MiB or smaller.");
+  const invalid = new Error("Choose a valid static PNG, JPEG or WebP picture.");
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw invalid;
+  const data = await file.arrayBuffer();
+  const decoder = new ImageDecoder({ data, type: file.type });
+  try {
+    await decoder.tracks.ready;
+    if (decoder.tracks.selectedTrack?.frameCount !== 1 || decoder.tracks.selectedTrack.animated) throw invalid;
+  } catch {
+    throw invalid;
+  } finally {
+    decoder.close();
+  }
+  return `data:${file.type};base64,${new Uint8Array(data).toBase64()}`;
+}
+
 export function mountWorkbench({ doc = document, api = window.workbenchApi,
   compact = window.matchMedia("(max-width: 740px)"), confirmAction = window.confirm.bind(window) } = {}) {
   const get = id => doc.getElementById(id);
   const message = get("message");
   const drawer = get("drawer");
   const drafts = new Map();
+  let references = [];
   let records = [];
   let current = null;
   let busy = false;
@@ -240,11 +258,48 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   get("toggle-library").addEventListener("click", () => showLibrary(get("library").hidden));
   get("thread").addEventListener("click", () => { if (compact.matches) showLibrary(false); });
 
-  function thread(pending = "") {
+  function thumbnails(urls, removable = false) {
+    return urls.map((url, index) => {
+      const frame = element("span", "", "picture");
+      const img = element("img");
+      img.src = url;
+      img.alt = `Reference picture ${index + 1}`;
+      frame.appendChild(img);
+      if (removable) {
+        const remove = element("button", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Remove picture ${index + 1}`);
+        remove.addEventListener("click", () => {
+          references.splice(index, 1);
+          showPictures();
+          controls();
+          message.focus();
+        });
+        frame.appendChild(remove);
+      }
+      return frame;
+    });
+  }
+
+  function showPictures() {
+    get("references").replaceChildren(...thumbnails(references, true));
+    get("picture-note").hidden = !references.length;
+  }
+
+  function thread(pending) {
     get("welcome").hidden = Boolean(current || pending);
-    const messages = (current?.messages ?? []).map(({ role, content }) =>
-      element("p", content, role === "user" ? "user" : "assistant"));
-    if (pending) messages.push(element("p", pending, "user"));
+    const history = [...(current?.messages ?? [])];
+    if (pending) history.push(pending);
+    const messages = history.map(({ role, content, references }) => {
+      const row = element("p", content, role === "user" ? "user" : "assistant");
+      if (Array.isArray(references) && references.length) {
+        const pictures = element("span", "", "pictures");
+        const urls = references.filter(url => /^data:image\/(png|jpeg|webp);base64,/i.test(url));
+        pictures.replaceChildren(...thumbnails(urls));
+        row.appendChild(pictures);
+      }
+      return row;
+    });
     get("messages").replaceChildren(...messages);
     get("card").hidden = !current || Boolean(pending);
     get("card").replaceChildren(...(current ? [itemView(current, false)] : []));
@@ -252,9 +307,12 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   }
 
   function select(record) {
-    drafts.set(current?.itemId ?? null, message.value);
+    drafts.set(current?.itemId ?? null, { text: message.value, references });
     current = record;
-    message.value = drafts.get(record?.itemId ?? null) ?? "";
+    const draft = drafts.get(record?.itemId ?? null);
+    message.value = draft?.text ?? "";
+    references = draft?.references ?? [];
+    showPictures();
     message.placeholder = record ? "Describe what to change…" : "Describe your item…";
     if (compact.matches) showLibrary(false);
     library();
@@ -263,6 +321,8 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
 
   function controls() {
     message.disabled = busy;
+    get("attach").disabled = busy || references.length >= 4;
+    get("references").inert = busy;
     get("send").disabled = busy || !message.value.trim();
     for (const id of ["new-item", "advanced", "example", "retry", "items"]) get(id).inert = busy;
     for (const id of ["inspect", "validate", "reload", "sync"]) {
@@ -308,6 +368,34 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     controls();
     message.focus();
   });
+  function attach(files) {
+    if (!files.length) return;
+    return run(async () => {
+      if (references.length + files.length > 4) throw new Error("Attach up to 4 pictures per message.");
+      references.push(...await Promise.all(files.map(readPicture)));
+      showPictures();
+    });
+  }
+  const picker = get("pictures");
+  get("attach").addEventListener("click", () => picker.click());
+  picker.addEventListener("change", () => {
+    const files = [...picker.files];
+    picker.value = "";
+    return attach(files);
+  });
+  get("composer").addEventListener("dragover", event => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  });
+  get("composer").addEventListener("drop", event => {
+    if (!event.dataTransfer.files.length) return;
+    event.preventDefault();
+    return attach([...event.dataTransfer.files]);
+  });
+  get("composer").addEventListener("paste", event => {
+    if (!event.clipboardData.files.length) return;
+    event.preventDefault();
+    return attach([...event.clipboardData.files]);
+  });
   message.addEventListener("input", controls);
   message.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -324,16 +412,23 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     if (!text) return;
     return run(async () => {
       const original = message.value;
+      const pictures = references;
       message.value = "";
+      references = [];
+      showPictures();
       sending = true;
       get("progress").textContent = "Working…";
-      thread(text);
+      thread({ role: "user", content: text, references: pictures });
       try {
-        const record = await api.sendMessage({ itemId: current?.itemId ?? null, message: text });
+        const input = { itemId: current?.itemId ?? null, message: text };
+        if (pictures.length) input.references = pictures;
+        const record = await api.sendMessage(input);
         records = [record, ...records.filter(item => item.itemId !== record.itemId)];
         select(record);
       } catch (error) {
         message.value = original;
+        references = pictures;
+        showPictures();
         thread();
         throw error;
       } finally {

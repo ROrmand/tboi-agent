@@ -41,9 +41,13 @@
     <footer>
       <div id="error" role="alert"></div>
       <form id="composer">
+        <input id="pictures" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <div id="references" class="pictures"></div>
+        <small id="picture-note" hidden>Add a message. Send shares these pictures with the configured model.</small>
         <textarea id="message" rows="2" aria-label="Message" placeholder="Describe your item…"></textarea>
         <div class="toolbar">
           <span id="progress" role="status"></span>
+          <button id="attach" type="button" title="Choose, drop or paste up to 4 static PNG, JPEG or WebP pictures (5 MiB each)">+ Attach</button>
           <button id="send" type="submit" disabled>Send <span aria-hidden="true">↑</span></button>
         </div>
       </form>

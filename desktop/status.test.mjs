@@ -363,6 +363,80 @@ test("chat sends once, shows progress, and replaces the same library row on foll
   assert.equal(ui.progress.textContent, "");
 });
 
+function mockPictureApis(t) {
+  const decoder = globalThis.ImageDecoder;
+  globalThis.ImageDecoder = class {
+    constructor({ data }) {
+      this.tracks = { selectedTrack: { frameCount: new Uint8Array(data)[0] } };
+    }
+    close() {}
+  };
+  t.after(() => {
+    if (decoder) globalThis.ImageDecoder = decoder;
+    else delete globalThis.ImageDecoder;
+  });
+  if (!Uint8Array.prototype.toBase64) {
+    Uint8Array.prototype.toBase64 = function () { return Buffer.from(this).toString("base64"); };
+    t.after(() => { delete Uint8Array.prototype.toBase64; });
+  }
+}
+
+test("pictures stay with their draft through removal, switching items and retrying Send", async t => {
+  mockPictureApis(t);
+  const calls = [];
+  const ui = await fixture({
+    sendMessage: async input => {
+      calls.push(input);
+      if (calls.length === 1) throw new Error("Offline");
+      return { ...item, messages: [{ role: "user", content: input.message, references: input.references }] };
+    },
+  });
+  const file = type => new File([Uint8Array.of(1)], "picture", { type });
+  ui.pictures.files = [file("image/png"), file("image/jpeg")];
+  await ui.pictures.fire("change");
+  await ui.composer.fire("drop", { dataTransfer: { files: [file("image/webp")] } });
+  await ui.composer.fire("paste", { clipboardData: { files: [file("image/png")] } });
+  assert.equal(ui.attach.disabled, true);
+  assert.equal(ui["picture-note"].hidden, false);
+  await ui.composer.fire("submit");
+  assert.equal(calls.length, 0);
+  await ui.composer.fire("drop", { dataTransfer: { files: [file("image/png")] } });
+  assert.match(ui.error.textContent, /4 pictures/);
+  ui.references.children[1].children[1].click();
+  assert.equal(ui.attach.disabled, false);
+  ui.message.value = "Match these";
+  await ui.items.children[0].click();
+  assert.equal(ui.references.children.length, 0);
+  await ui["new-item"].click();
+  await ui.composer.fire("submit");
+  assert.equal(ui.message.value, "Match these");
+  const references = ["png", "webp", "png"].map(type => `data:image/${type};base64,AQ==`);
+  assert.deepEqual(ui.references.children.map(frame => frame.children[0].src), references);
+  await ui.composer.fire("submit");
+  assert.deepEqual(calls[1], { itemId: null, message: "Match these", references });
+  assert.equal(ui.references.children.length, 0);
+  assert.deepEqual(ui.messages.children[0].children[0].children.map(frame => frame.children[0].src), references);
+  await ui["new-item"].click();
+  assert.equal(ui.references.children.length, 0);
+});
+
+test("invalid picture batches leave drafts intact and plain text paste uses the browser default", async t => {
+  mockPictureApis(t);
+  const ui = await fixture();
+  ui.composer.fire("paste", { clipboardData: { files: [] }, preventDefault: () => assert.fail() });
+  const valid = new File([Uint8Array.of(1)], "a.png", { type: "image/png" });
+  for (const [invalid, error] of [
+    [{ type: "image/gif" }, /static/],
+    [{ type: "image/png", size: 5 * 1024 * 1024 + 1 }, /5 MiB/],
+    [new File([Uint8Array.of(2)], "b.webp", { type: "image/webp" }), /static/],
+  ]) {
+    ui.pictures.files = [valid, invalid];
+    await ui.pictures.fire("change");
+    assert.match(ui.error.textContent, error);
+    assert.equal(ui.references.children.length, 0);
+  }
+});
+
 test("failed sends preserve conversation and unsent text separately for each item", async () => {
   const ui = await fixture({
     sendMessage: async () => { throw new Error("Error invoking remote method 'send': Error: Offline"); },
