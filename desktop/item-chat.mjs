@@ -80,11 +80,6 @@ export function createItemChat({
       const current = id == null ? null : await open(id);
       if (input.references?.length) onProgress("Preparing reference pictures");
       const pictures = await prepareReferences(input.references);
-      const artBackend = await getBackend();
-      if (artBackend === "comfyui") {
-        onProgress("Checking ComfyUI readiness");
-        await ensureArt(onProgress);
-      }
       onProgress("Inferring mechanics, quality and artwork");
       let previous = current?.intent ?? null;
       if (typeof previous === "string") {
@@ -94,12 +89,17 @@ export function createItemChat({
       }
       let intent;
       try {
-        intent = await infer({ message, previous, modelClient, pictures });
+        intent = await infer({ message, previous, modelClient, pictures, onProgress });
       } catch (error) {
         if (error.code !== "INVALID_ITEM_INTENT" && error.code !== "MODEL_INVALID_JSON") throw error;
         throw malformedIntent();
       }
       const behavior = describeEffect(intent, onProgress);
+      const artBackend = await getBackend();
+      if (artBackend === "comfyui") {
+        onProgress("Checking ComfyUI readiness");
+        await ensureArt(onProgress);
+      }
       const slug = slugifyItemId(intent.name, message, intent.itemType);
       let itemId = id ?? slug;
       if (!current && await library.get(itemId)) {

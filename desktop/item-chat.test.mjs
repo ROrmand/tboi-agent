@@ -172,6 +172,16 @@ test("lookalike persists composition and one gap across restart and a blocked up
   assert.deepEqual(await reopened.chat.open(item.itemId), item);
 });
 
+test("a blocked wish explains the actual limit even when the art service is unavailable", async () => {
+  const { chat, calls } = fixture({
+    getBackend: () => "comfyui",
+    ensureArt: () => assert.fail("A blocked wish needs no art"),
+    infer: () => ({ effect: "custom", fidelity: "blocked", reason: "Save edits are unavailable." }),
+  });
+  await assert.rejects(chat.send({ message: "Edit my save" }), /Save edits are unavailable/);
+  assert.deepEqual(calls, ["migrate"]);
+});
+
 test("legacy unsupported and incomplete custom responses stop before authoring", async () => {
   for (const reply of [{ effect: "unsupported" }, { ...custom, fidelity: "lookalike" }]) {
     const { chat, calls } = fixture({ infer: () => reply });

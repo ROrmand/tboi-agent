@@ -123,7 +123,7 @@ const potion = {
   quality: 3, charges: 6, hasCustomTears: false, artNeeds: ["icon", "projectile", "glowing cork"],
   composition: {
     triggers: ["On use"], callbacks: ["MC_USE_ITEM"], apis: ["Isaac.Spawn"],
-    actions: ["Throw bottles", "Poison enemies only", "Heal the player only"], assets: ["projectile"],
+    actions: ["Throw bottles", "Poison enemies only", "Heal the player only"], assets: ["icon", "projectile"],
   },
 };
 
@@ -143,7 +143,7 @@ test("ordinary wording can produce flight even when a legacy title also matches"
     ...potion, name: "Wings", itemType: "passive", charges: 0, artNeeds: ["icon"],
     description: "Fly over pits", delivered: "Grant flight", gameplaySummary: "Grant flight while held.",
     composition: { triggers: ["While held"], callbacks: ["MC_EVALUATE_CACHE"], apis: ["EntityPlayer.CanFly"],
-      actions: ["Grant flight"], assets: [] },
+      actions: ["Grant flight"], assets: ["icon"] },
   };
   for (const message of ["I want to float over pits", "Call it Arched Shot but just let me fly"]) {
     assert.deepEqual(await inferItemIntent({ message, modelClient: () => flight }), { ...flight, wish: message });
@@ -178,6 +178,20 @@ test("unsafe requests are blocked before model use and model refusals discard it
     { effect: "custom", fidelity: "blocked", wish: message, reason });
 });
 
+test("invented operations get one redesign attempt and cannot reach authoring", async () => {
+  const invalid = { ...potion, composition: { ...potion.composition, apis: ["Isaac.InventPotion"] } };
+  let calls = 0;
+  const result = await inferItemIntent({ message: "Throw potions", modelClient({ prompt }) {
+    assert.ok(prompt.includes("Entity:AddPoison"));
+    if (calls) assert.ok(prompt.includes("Isaac.InventPotion"));
+    return ++calls === 1 ? invalid : potion;
+  } });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.composition, potion.composition);
+  await assert.rejects(inferItemIntent({ message: "Throw potions", modelClient: () => invalid }),
+    { code: "INVALID_COMPOSITION" });
+});
+
 test("custom revisions carry the plan, original wish and reference colors into the next turn", async () => {
   const pictures = [{ url: "data:image/png;base64,AA", sketch: { palette: ["#aabbcc"] } }];
   const previous = await inferItemIntent({ message: "Throw potions", pictures, modelClient: () => potion });
@@ -190,6 +204,18 @@ test("custom revisions carry the plan, original wish and reference colors into t
   assert.deepEqual(next.composition, previous.composition);
   assert.match(next.artDirection, /#aabbcc.*glowing cork/);
   assert.equal(next.wish, "Throw potions\nRevision: Make it 8 charges");
+});
+
+test("unknown imported names and lengthy edits retain design context", async () => {
+  const imported = { ...await inferItemIntent({ message: "Old Flask" }),
+    name: "Old Flask", gameplaySummary: "Throw potions" };
+  const first = await inferItemIntent({ message: "Add poison", previous: imported, modelClient({ input }) {
+    assert.equal(input.previous.gameplaySummary, "Throw potions");
+    return potion;
+  } });
+  first.wish += "\nRevision: " + "a".repeat(15975);
+  const next = await inferItemIntent({ message: "Make the flask purple", previous: first, modelClient: () => potion });
+  assert.equal(next.wish, "Add poison\nRevision: Make the flask purple");
 });
 
 test("custom plans enforce bounds, class, composition and exact fidelity", async () => {
