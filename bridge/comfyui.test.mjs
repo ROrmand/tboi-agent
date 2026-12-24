@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { assertComfyUiReady } from './comfyui.mjs';
+import { assertComfyUiReady, generateComfyImage } from './comfyui.mjs';
+
+test('ComfyUI forwards an explicit zero seed and randomizes when omitted', async t => {
+  const seeds = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    seeds.push(JSON.parse(init.body).prompt['5'].inputs.seed);
+    return Response.json({});
+  });
+  t.mock.method(Math, 'random', () => 0.5);
+  for (const seed of [0, 456, undefined]) {
+    await assert.rejects(generateComfyImage({ baseUrl: 'http://example.invalid', seed }), /prompt ID/);
+  }
+  assert.deepEqual(seeds, [0, 456, 1073741823]);
+});
 
 async function withServer(status, callback) {
   const server = createServer((_, response) => {

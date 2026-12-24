@@ -342,7 +342,10 @@ test("placeholder backend works completely offline with deterministic hashes", a
     seed: "rev-0001",
   };
 
-  const first = await generateWorkbenchArt(input);
+  const progress = [];
+  const onProgress = message => progress.push(message);
+  const first = await generateWorkbenchArt({ ...input, onProgress });
+  assert.deepEqual(progress, ["Generating item icon", "Generating tear sprite"]);
   const second = await generateWorkbenchArt(input);
 
   assert.equal(first.backendUsed, "placeholder");
@@ -352,7 +355,9 @@ test("placeholder backend works completely offline with deterministic hashes", a
   assert.equal(first.tear.atlasSha256, second.tear.atlasSha256);
   assert.equal(first.tear.anm2Sha256, second.tear.anm2Sha256);
 
-  const noTears = await generateWorkbenchArt({ ...input, hasCustomTears: false });
+  progress.length = 0;
+  const noTears = await generateWorkbenchArt({ ...input, hasCustomTears: false, onProgress });
+  assert.deepEqual(progress, ["Generating item icon"]);
   assert.equal(noTears.tear, null);
   assert.equal(noTears.icon.sha256, first.icon.sha256);
 

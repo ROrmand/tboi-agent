@@ -1079,12 +1079,13 @@ async function resolveRuntimeEnv(options) {
 async function requestNebiusImage({
   prompt,
   label,
+  seed,
   width = 512,
   height = 512,
   options,
 }) {
   if (options.nebiusClient && typeof options.nebiusClient.generateImage === "function") {
-    return options.nebiusClient.generateImage({ prompt, width, height, label });
+    return options.nebiusClient.generateImage({ prompt, width, height, label, seed });
   }
 
   const env = await resolveRuntimeEnv(options);
@@ -1130,6 +1131,7 @@ async function requestNebiusImage({
       body: JSON.stringify({
         model,
         prompt,
+        seed,
         response_format: "b64_json",
         response_extension: "png",
         width,
@@ -1175,12 +1177,13 @@ async function requestNebiusImage({
   return Buffer.from(b64, "base64");
 }
 
-async function requestComfyUiImages({
-  iconPrompt,
-  tearPrompt,
-  hasCustomTears,
-  options,
-}) {
+export async function createStillGenerator(backend, options) {
+  if (backend === "nebius") {
+    return (request) => requestNebiusImage({ ...request, options });
+  }
+  if (backend !== "comfyui") {
+    throw new WorkbenchArtError("UNSUPPORTED_ART_BACKEND", "Unknown still image backend.");
+  }
   const client = options.comfyuiClient || null;
   const env = client && options.comfyUrl && options.comfyCheckpoint
     ? {}
@@ -1218,34 +1221,17 @@ async function requestComfyUiImages({
     );
   }
 
-  try {
-    const rawIcon = await generateImage({
-      baseUrl,
-      checkpoint,
-      prompt: iconPrompt,
-      negative: ICON_NEGATIVE_PROMPT,
-      width: 512,
-      height: 512,
-    });
-    let rawTear = null;
-    if (hasCustomTears) {
-      rawTear = await generateImage({
-        baseUrl,
-        checkpoint,
-        prompt: tearPrompt,
-        negative: BASE_TEAR_NEGATIVE_PROMPT,
-        width: 512,
-        height: 512,
-      });
+  return async ({ prompt, negative, seed }) => {
+    try {
+      return await generateImage({ baseUrl, checkpoint, prompt, negative, seed, width: 512, height: 512 });
+    } catch (error) {
+      if (error instanceof WorkbenchArtError) throw error;
+      throw new WorkbenchArtError(
+        "COMFYUI_GENERATION_FAILED",
+        sanitizeArtErrorMessage(error?.message || "ComfyUI image generation failed."),
+      );
     }
-    return { rawIcon, rawTear };
-  } catch (error) {
-    if (error instanceof WorkbenchArtError) throw error;
-    throw new WorkbenchArtError(
-      "COMFYUI_GENERATION_FAILED",
-      sanitizeArtErrorMessage(error?.message || "ComfyUI image generation failed."),
-    );
-  }
+  };
 }
 
 export async function generateWorkbenchArt({
@@ -1256,6 +1242,7 @@ export async function generateWorkbenchArt({
   hasCustomTears = false,
   backend = "placeholder",
   seed = "",
+  onProgress,
   ...options
 } = {}) {
   const backendRequested = String(backend || "placeholder").toLowerCase().trim();
@@ -1291,6 +1278,7 @@ export async function generateWorkbenchArt({
   let baseTearBuffer = null;
 
   const runPlaceholder = async () => {
+    onProgress?.("Generating item icon");
     const icon = await generatePlaceholderIconBuffer({
       name,
       prompt,
@@ -1298,6 +1286,7 @@ export async function generateWorkbenchArt({
       quality: safeQuality,
       seed,
     });
+    if (customTears) onProgress?.("Generating tear sprite");
     const tear = customTears
       ? await generatePlaceholderBaseTearBuffer({
           name,
@@ -1315,38 +1304,25 @@ export async function generateWorkbenchArt({
     baseTearBuffer = generated.tear;
   } else {
     try {
-      if (backendRequested === "comfyui") {
-        const { rawIcon, rawTear } = await requestComfyUiImages({
-          iconPrompt,
-          tearPrompt,
-          hasCustomTears: customTears,
-          options,
+      const generate = await createStillGenerator(backendRequested, options);
+      onProgress?.("Generating item icon");
+      const rawIcon = await generate({
+        prompt: iconPrompt,
+        negative: ICON_NEGATIVE_PROMPT,
+        label: "icon",
+      });
+      iconBuffer = await normalizeIconBuffer(rawIcon, {
+        kernel: options.kernel,
+        keying: options.keying,
+      });
+      if (customTears) {
+        onProgress?.("Generating tear sprite");
+        const rawTear = await generate({
+          prompt: tearPrompt,
+          negative: BASE_TEAR_NEGATIVE_PROMPT,
+          label: "base tear",
         });
-        iconBuffer = await normalizeIconBuffer(rawIcon, {
-          kernel: options.kernel,
-          keying: options.keying,
-        });
-        if (customTears) {
-          baseTearBuffer = await removeKeyableBackground(rawTear, options.keying || {});
-        }
-      } else if (backendRequested === "nebius") {
-        const rawIcon = await requestNebiusImage({
-          prompt: iconPrompt,
-          label: "icon",
-          options,
-        });
-        iconBuffer = await normalizeIconBuffer(rawIcon, {
-          kernel: options.kernel,
-          keying: options.keying,
-        });
-        if (customTears) {
-          const rawTear = await requestNebiusImage({
-            prompt: tearPrompt,
-            label: "base tear",
-            options,
-          });
-          baseTearBuffer = await removeKeyableBackground(rawTear, options.keying || {});
-        }
+        baseTearBuffer = await removeKeyableBackground(rawTear, options.keying || {});
       }
     } catch (error) {
       if (options.fallbackToPlaceholder === true) {
