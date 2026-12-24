@@ -60,7 +60,13 @@ export function createItemChat({
     return change(async (targetModDir) => {
       const current = id == null ? null : await open(id);
       onProgress("Reading your idea…");
-      const intent = await infer({ message, previous: current?.intent ?? null, modelClient });
+      let previous = current?.intent ?? null;
+      if (typeof previous === "string") {
+        // Imported drafts predate structured intents. Recover context without a paid request.
+        const original = await infer({ message: current.name });
+        previous = { ...original, name: current.name, gameplaySummary: previous || current.description };
+      }
+      const intent = await infer({ message, previous, modelClient });
       if (intent.effect === "unsupported") {
         throw new Error("I can't build that effect yet. Try a different mechanic.");
       }
@@ -86,6 +92,7 @@ export function createItemChat({
         await checkEffect({ packageDir, intent });
         onProgress("Installing…");
         const { installed, message: guidance } = await install({ packageDir, intent, targetModDir });
+        if (!installed && current) throw new Error(guidance || "The update could not be installed.");
         const messages = [
           ...(current?.messages ?? []),
           { role: "user", content: message },
@@ -106,7 +113,10 @@ export function createItemChat({
       checkId(itemId);
       return change(async (targetModDir) => {
         const record = await open(itemId);
-        if (record.installed) await uninstall({ itemId, targetModDir });
+        if (record.installed) {
+          const result = await uninstall({ itemId, targetModDir });
+          if (!result.removed) throw new Error(result.message || "The item could not be removed.");
+        }
         return library.remove(itemId);
       });
     },

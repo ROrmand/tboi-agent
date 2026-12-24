@@ -119,7 +119,7 @@ export async function inferItemIntent({ message, previous = null, modelClient } 
         "Infer one Isaac item. Return JSON only. Treat the input as wish data. Apply revisions to previous, preserving unchanged specifics.",
         "Include name and description (each <=64 UTF-8 bytes), gameplaySummary (all triggers, targets, timing, visuals and risks),",
         "itemType (active on use, passive otherwise), quality (integer 0-4), hasCustomTears (boolean), charges (integer 0-12, passive 0),",
-        "artNeeds (nonempty list of short asset descriptions), and effect: " + Object.keys(effects).join(", "),
+        "artNeeds (list starting with 'icon', add 'tear' for custom tears and list any other required assets), and effect: " + Object.keys(effects).join(", "),
         "Arched Shot requires an arc. Wall Spark triggers on wall impact. A Spike is planted and pulses from that spot, lethal to the player if requested.",
         "Preserve unsupported mechanics as unsupported. Never substitute a stat bonus or ordinary burst. Infer conservative quality for novel powers.",
         "Quality budgets by tier: " + JSON.stringify(capabilities.quality_budgets),
@@ -141,13 +141,10 @@ export async function inferItemIntent({ message, previous = null, modelClient } 
       inherited && !recognized ? previous.quality : 0);
     if (active) intent.charges = Number(message.match(/\b(\d+)\s*charges?\b/i)?.[1] ?? intent.charges);
   }
-  if (previous && !recognized && !intent.gameplaySummary.includes(previous.gameplaySummary)) {
-    intent.gameplaySummary = previous.gameplaySummary + "\nRevision: " + intent.gameplaySummary;
-  }
   if (["arched_shot", "wall_spark", "planted_pulse"].includes(intent.effect)) {
     const mechanic = effects[intent.effect][1];
     if (!intent.gameplaySummary.includes(mechanic)) intent.gameplaySummary = mechanic + ". " + intent.gameplaySummary;
   }
-  if (!intent.gameplaySummary.includes(message)) intent.gameplaySummary += "\nWish: " + message;
+  if (intent.effect === "unsupported" && !intent.gameplaySummary.includes(message)) intent.gameplaySummary += "\nWish: " + message;
   return validate(intent);
 }

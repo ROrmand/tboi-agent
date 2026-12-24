@@ -1,5 +1,5 @@
 ﻿import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,6 +7,8 @@ import { createItemLibrary } from "../bridge/item-library.mjs";
 import { createAuthorProvider } from "../bridge/item-author.mjs";
 import { buildChatPackage } from "../bridge/item-build.mjs";
 import { assertItemEffect } from "../bridge/item-effect.mjs";
+import { inferItemIntent } from "../bridge/item-intent.mjs";
+import { installChatItem, uninstallChatItem } from "../bridge/item-install.mjs";
 import { createItemChat } from "./item-chat.mjs";
 
 function fixture(overrides = {}) {
@@ -36,7 +38,7 @@ function fixture(overrides = {}) {
       calls.push("install");
       return { installed: true, message: "Restart Isaac." };
     },
-    uninstall() { calls.push("uninstall"); },
+    uninstall() { calls.push("uninstall"); return { removed: true }; },
     ...overrides,
   });
   return { chat, entries, calls };
@@ -59,23 +61,48 @@ test("one send checks before install, rename keeps identity and conversation", a
   assert.deepEqual(await chat.list(), [other]);
 });
 
-test("staged package survives cleanup and library restart", async (t) => {
+test("Send installs into an isolated mod, survives library restart and removes the item", async (t) => {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), "chat-library-"));
   t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const targetModDir = path.join(rootDir, "mod");
+  await mkdir(path.join(targetModDir, "content"), { recursive: true });
+  await writeFile(path.join(targetModDir, "main.lua"), 'local mod = RegisterMod("test", 1)\n');
+  const xml = path.join(targetModDir, "content/items.xml");
+  await writeFile(xml, "<items>\n</items>\n");
+  const closed = () => ({ state: "closed", isaacRunning: false, targetModDir });
   const { chat } = fixture({
     rootDir,
     library: createItemLibrary({ rootDir }),
-    infer: ({ message }) => ({
-      name: message, description: "Damage up", gameplaySummary: "Extra damage",
-      effect: "stat_up", quality: 2, itemType: "passive", artNeeds: ["icon"], hasCustomTears: false,
-    }),
-    modelClient: ({ input }) => createAuthorProvider().draft({ input }),
+    getSession: closed,
+    infer: inferItemIntent,
+    modelClient: ({ kind, input }) => kind === "intent"
+      ? { name: "Big Hit", description: "Damage up", gameplaySummary: "Extra damage",
+          effect: "stat_up", quality: 2, charges: 0, itemType: "passive", artNeeds: ["icon"], hasCustomTears: false }
+      : createAuthorProvider().draft({ input }),
+    install: (args) => installChatItem(args, closed),
+    uninstall: (args) => uninstallChatItem(args, closed),
     build: buildChatPackage,
     checkEffect: assertItemEffect,
   });
-  const item = await chat.send({ message: "Big Hit" });
+  const item = await chat.send({ message: "Damage up" });
+  assert.ok(item.installed, item.messages.at(-1).content);
+  assert.match(await readFile(xml, "utf8"), /Big Hit/);
   await access(path.join(item.packageDir, "item.lua"));
   assert.deepEqual(await createItemLibrary({ rootDir }).list(), [item]);
+  await chat.remove(item.itemId);
+  assert.doesNotMatch(await readFile(xml, "utf8"), /Big Hit/);
+});
+
+test("failed install or removal preserves the library entry", async () => {
+  const { chat, entries } = fixture({
+    install: () => ({ installed: false, message: "Install blocked" }),
+    uninstall: () => ({ removed: false, message: "Removal blocked" }),
+  });
+  const item = { itemId: "bow", messages: [], installed: true };
+  entries.set("bow", item);
+  await assert.rejects(chat.send({ itemId: "bow", message: "Edit" }), /Install blocked/);
+  await assert.rejects(chat.remove("bow"), /Removal blocked/);
+  assert.equal(await chat.open("bow"), item);
 });
 
 test("effect failure leaves the working item intact and cleans the staged package", async () => {
