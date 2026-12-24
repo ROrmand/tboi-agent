@@ -1,0 +1,116 @@
+import { randomInt } from "node:crypto";
+import { mkdir, readdir } from "node:fs/promises";
+import path from "node:path";
+import {
+  authorItemPackage,
+  buildItemXmlFromSpec,
+  createAuthorProvider,
+  ItemAuthorError,
+} from "./item-author.mjs";
+import { assertValidItemId, PACKAGE_FILES } from "./item-package.mjs";
+import { SUPPORTED_ART_BACKENDS } from "./workbench-art.mjs";
+
+const EFFECTS = new Set(["arched_shot", "wall_spark", "planted_pulse", "stat_up", "damage_pulse"]);
+
+function checkIntent(intent) {
+  if (!EFFECTS.has(intent?.effect)) {
+    throw new ItemAuthorError("UNSUPPORTED_EFFECT", "This item mechanic is not supported yet.");
+  }
+  if (!Array.isArray(intent.artNeeds) || intent.artNeeds.some((asset) => {
+    if (typeof asset !== "string") return true;
+    if (/\b(icon|pedestal|collectible)\b/i.test(asset)) return false;
+    return !intent.hasCustomTears || !/\btears?\b/i.test(asset);
+  })) {
+    throw new ItemAuthorError("UNSUPPORTED_ART", "Only collectible icons and custom tear sprites are supported.");
+  }
+  if (typeof intent.hasCustomTears !== "boolean" ||
+      !["active", "passive"].includes(intent.itemType) ||
+      !Number.isInteger(intent.quality) || intent.quality < 0 || intent.quality > 4 ||
+      [intent.name, intent.description, intent.gameplaySummary].some(
+        (value) => typeof value !== "string" || !value.trim(),
+      ) ||
+      (intent.itemType === "active" &&
+        (!Number.isInteger(intent.charges) || intent.charges < 0 || intent.charges > 12))) {
+    throw new ItemAuthorError("INVALID_INPUT", "Incomplete or invalid inferred item details.");
+  }
+}
+
+// Keep model-owned callback, API and test declarations, including on repairs.
+function chatProvider(itemId, intent, modelClient) {
+  const model = createAuthorProvider({
+    mode: "model", modelClient, maxInputChars: 16000, includeRepairInput: true,
+  });
+  const generate = async (method, request) => {
+    const { spec, lua } = await model[method](request);
+    spec.itemId = itemId;
+    spec.name = intent.name;
+    spec.description = intent.description;
+    spec.gameplaySummary = intent.gameplaySummary;
+    spec.hasCustomTears = intent.hasCustomTears;
+    if (intent.itemType === "active") spec.maxCharges = intent.charges;
+    if (intent.hasCustomTears) {
+      spec.tearAssets = { atlas: PACKAGE_FILES.TEAR_ATLAS, anm2: PACKAGE_FILES.TEAR_ANM2 };
+    } else {
+      delete spec.tearAssets;
+    }
+    return { spec, xml: buildItemXmlFromSpec(spec), lua };
+  };
+  return {
+    mode: model.mode,
+    draft: (request) => generate("draft", request),
+    repair: (request) => generate("repair", request),
+  };
+}
+
+export async function buildChatPackage({
+  packageDir, itemId, intent, message, modelClient, artBackend = "placeholder", onProgress,
+} = {}) {
+  assertValidItemId(itemId);
+  checkIntent(intent);
+  if (!SUPPORTED_ART_BACKENDS.includes(artBackend)) {
+    throw new ItemAuthorError("UNSUPPORTED_ART", "Unsupported image backend.");
+  }
+  if (typeof packageDir !== "string" || !packageDir.trim() ||
+      typeof message !== "string" || !message.trim()) {
+    throw new ItemAuthorError("INVALID_INPUT", "A staging directory and item request are required.");
+  }
+  const target = path.resolve(packageDir.trim());
+  await mkdir(target, { recursive: true });
+  if ((await readdir(target)).length) {
+    throw new ItemAuthorError("STAGE_NOT_EMPTY", "The staging directory must be empty.");
+  }
+
+  const draftId = itemId;
+  const revisionId = `rev-${randomInt(10 ** 13, 10 ** 14)}`;
+  const { name, quality, itemType, hasCustomTears } = intent;
+  const refinement = JSON.stringify({ ...intent, itemId });
+  if (refinement.length > 4000 || message.length > 4000) {
+    throw new ItemAuthorError("INVALID_INPUT", "Please shorten the item details to fit the authoring prompt.");
+  }
+  await onProgress?.("author");
+  const result = await authorItemPackage({
+    packageDir: target,
+    draftId,
+    revisionId,
+    input: {
+      title: name, quality, itemType, hasCustomTears,
+      prompt: message,
+      refinement,
+      notes: [
+        "Implement the complete inferred effect and player specifics in Lua. Never substitute generic bonuses.",
+        `Return a Lua module with id="${itemId}" and register(mod, collectibleId) registering the callbacks.`,
+        "Include spec.tags, callbacksNeeded, requiredApis as string arrays and testScenario with setup, action, expected strings.",
+        "Use cacheFlags for passive stat changes. Only use standard package spec fields.",
+        hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR.` : "",
+      ].join(" "),
+    },
+    provider: chatProvider(itemId, intent, modelClient),
+    artOptions: { prompt: `${intent.artNeeds.join(", ")}. ${intent.gameplaySummary} ${message}` },
+    artBackend,
+    onProgress,
+  });
+  if (!result.ok) {
+    throw new ItemAuthorError("VALIDATION_FAILED", "The generated item failed validation.", result.validationReport);
+  }
+  return { ...result, draftId, revisionId };
+}

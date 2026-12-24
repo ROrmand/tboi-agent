@@ -473,7 +473,7 @@ function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_C
 }
 
 function buildModelRepairPrompt(
-  { boundedInput, previousDraft, truncatedErrors, attempt },
+  { boundedInput, previousDraft, truncatedErrors, attempt, includeRepairInput },
   maxInputChars = DEFAULT_MAX_INPUT_CHARS,
 ) {
   const prevSpec = boundText(JSON.stringify(previousDraft?.spec ?? null), Math.floor(maxInputChars * 0.25));
@@ -484,6 +484,7 @@ function buildModelRepairPrompt(
     `Trusted workbench controls: quality=${boundedInput.quality}, itemType="${boundedInput.itemType}", hasCustomTears=${boundedInput.hasCustomTears}.`,
     "Validation errors:",
     String(truncatedErrors || ""),
+    ...(includeRepairInput ? [`Original input: ${JSON.stringify(boundedInput)}`] : []),
     "Previous spec:",
     prevSpec,
     "Previous xml:",
@@ -852,6 +853,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
             previousDraft: cleanPrevious,
             truncatedErrors: safeTruncatedErrors,
             attempt,
+            includeRepairInput: options.includeRepairInput,
           },
           maxInputChars,
         ),
@@ -1026,6 +1028,7 @@ export async function authorItemPackage({
   maxErrorChars = DEFAULT_MAX_ERROR_CHARS,
   maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   artOptions = {},
+  onProgress,
 } = {}) {
   const normalizedInput = normalizeTrustedInput(input);
   const targetPackageDir = resolveAuthorPackageDir({
@@ -1058,6 +1061,7 @@ export async function authorItemPackage({
   const wantsCustomTears = Boolean(
     currentDraft.spec?.hasCustomTears ?? normalizedInput.hasCustomTears,
   );
+  await onProgress?.("art");
   const art = await generateWorkbenchArt({
     name: currentDraft.spec?.name || normalizedInput.title || "Custom Item",
     prompt: normalizedInput.prompt,
@@ -1080,6 +1084,7 @@ export async function authorItemPackage({
     );
   };
 
+  await onProgress?.("validate");
   let attempts = 1;
   let { manifest, validationReport } = await writeAndValidatePackage(
     targetPackageDir,
