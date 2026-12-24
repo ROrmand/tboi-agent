@@ -2,6 +2,7 @@ import capabilities from "../content-contract/capabilities.json" with { type: "j
 import { DEFAULT_MAX_INPUT_CHARS, DEFAULT_MAX_OUTPUT_TOKENS, ItemAuthorError } from "./item-author.mjs";
 import { MAX_TEXT_UTF8_BYTES, VALID_ITEM_TYPES } from "./item-package.mjs";
 import { profileWeight } from "./weights.mjs";
+import { normalizeArtNeeds } from "./effect-art.mjs";
 
 const effects = {
   arched_shot: ["Arched Shot", "Tears travel in an arc", 2],
@@ -22,6 +23,30 @@ function bounded(value, field, limit) {
   return value.trim();
 }
 
+function blocked(wish, reason) {
+  return { effect: "custom", fidelity: "blocked", wish, reason: bounded(reason, "reason", 1000) };
+}
+
+function customFields(value) {
+  const { fidelity, composition, itemType } = value;
+  check(fidelity === "exact" || fidelity === "lookalike", "fidelity");
+  if (fidelity === "exact") check(value.gap === "", "gap");
+  const plan = {};
+  for (const key of ["triggers", "callbacks", "apis", "actions", "assets"]) {
+    const entries = composition?.[key];
+    check(Array.isArray(entries) && entries.length <= 32
+      && (entries.length || key === "assets" || key === "apis"), key);
+    plan[key] = entries.map(entry => bounded(entry, key, 512));
+  }
+  check(plan.callbacks.includes("MC_USE_ITEM") === (itemType === "active"), "itemType");
+  return {
+    fidelity, wish: bounded(value.wish, "wish", 16000),
+    delivered: bounded(value.delivered, "delivered", 4000),
+    gap: fidelity === "exact" ? "" : bounded(value.gap, "gap", 1000),
+    composition: plan,
+  };
+}
+
 function validate(value) {
   check(value && typeof value === "object" && !Array.isArray(value), "intent");
   const { itemType, quality, hasCustomTears, charges, effect, artNeeds } = value;
@@ -30,9 +55,9 @@ function validate(value) {
   check(typeof hasCustomTears === "boolean", "hasCustomTears");
   check(Number.isInteger(charges) && charges >= 0 && charges <= 12
     && (itemType === "active" || charges === 0), "charges");
-  check(typeof effect === "string" && Object.hasOwn(effects, effect), "effect");
+  check(effect === "custom" || (typeof effect === "string" && Object.hasOwn(effects, effect)), "effect");
   check(Array.isArray(artNeeds) && artNeeds.length > 0 && artNeeds.length <= 12, "artNeeds");
-  return {
+  const intent = {
     name: bounded(value.name, "name", MAX_TEXT_UTF8_BYTES),
     description: bounded(value.description, "description", MAX_TEXT_UTF8_BYTES),
     gameplaySummary: bounded(value.gameplaySummary, "gameplaySummary", 16000),
@@ -40,6 +65,29 @@ function validate(value) {
     artNeeds: artNeeds.map(need => bounded(need, "artNeeds", 256)),
     ...(value.artDirection && { artDirection: bounded(value.artDirection, "artDirection", 700) }),
   };
+  if (effect === "custom") Object.assign(intent, customFields(value));
+  return intent;
+}
+
+function normalizeCustomArt(intent) {
+  const needs = new Set(["icon"]);
+  if (intent.hasCustomTears) needs.add("tear");
+  const decorations = [];
+  for (const need of intent.artNeeds) {
+    try {
+      normalizeArtNeeds({ ...intent, artNeeds: [need] });
+      needs.add(need);
+    } catch (error) {
+      if (error.code !== "UNSUPPORTED_ART") throw error;
+      decorations.push(need);
+    }
+  }
+  check(needs.size <= 12, "artNeeds");
+  intent.artNeeds = [...needs];
+  if (decorations.length) {
+    intent.artDirection = bounded([intent.artDirection, ...decorations].filter(Boolean).join(". "), "artDirection", 700);
+  }
+  return intent;
 }
 
 function effectType(effect) {
@@ -47,7 +95,7 @@ function effectType(effect) {
   if (["arched_shot", "wall_spark", "stat_up"].includes(effect)) return "passive";
 }
 
-function parseResponse(raw, message, previous) {
+function parseResponse(raw, message, previous, wish) {
   const content = raw?.choices?.[0]?.message?.content ?? raw;
   let parsed = content;
   if (typeof content === "string") {
@@ -60,8 +108,9 @@ function parseResponse(raw, message, previous) {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return validate(parsed);
   if (parsed.effect === "unsupported") return offline(message, previous, "unsupported");
+  if (parsed.effect === "custom" && parsed.fidelity === "blocked") return blocked(wish, parsed.reason);
   const { itemType = effectType(parsed.effect) } = parsed;
-  return validate({ ...parsed, itemType: typeof itemType === "string" ? itemType.trim().toLowerCase() : itemType });
+  return validate({ ...parsed, wish, itemType: typeof itemType === "string" ? itemType.trim().toLowerCase() : itemType });
 }
 
 function recognize(text) {
@@ -93,10 +142,30 @@ function qualityFloor(effect, text) {
   return tier < 0 ? 4 : tier;
 }
 
-function offline(message, previous, recognized) {
+function offline(message, previous, recognized, wish = message) {
+  // The only offline approximation: "Freeze time on use" stops enemies for two seconds.
+  if (!recognized && /^freeze time on use[.!]?$/i.test(message)) {
+    const delivered = "On use, freeze all vulnerable enemies for two seconds.";
+    return {
+      effect: "custom", fidelity: "lookalike", wish: message, delivered,
+      gap: "Projectiles and room timers keep moving while enemies are frozen.",
+      name: "Still Life", description: "Freeze enemies for two seconds", gameplaySummary: delivered,
+      itemType: "active", quality: 2, charges: 4, hasCustomTears: false, artNeeds: ["icon"],
+      composition: {
+        triggers: ["On use"], callbacks: ["MC_USE_ITEM"], apis: ["Isaac.GetRoomEntities", "Entity:AddFreeze"],
+        actions: ["Freeze vulnerable enemies for 60 frames"], assets: ["icon"],
+      },
+    };
+  }
   // Only carry forward an existing mechanic for recognizable edits.
   const edit = previous && /^(?:make (?:it|that)|rename|call it|change (?:its|the)|more |less |\d+ charges)/i.test(message);
   const effect = recognized ?? (edit ? previous.effect : "unsupported");
+  if (effect === "custom" && previous.itemType === "active" && /^(?:make it )?\d+ charges?[.!]?$/i.test(message)) {
+    return { ...previous, wish };
+  }
+  if (!recognized && (effect === "unsupported" || effect === "custom")) {
+    return blocked(wish, "Offline mode cannot compose this mechanic. Use a model to design it.");
+  }
   const [name, description] = effects[effect];
   const active = effectType(effect) === "active"
     || (effect === "unsupported" && /\b(active|on use|when used)\b/i.test(message));
@@ -113,13 +182,23 @@ function offline(message, previous, recognized) {
   return { ...base, gameplaySummary: summary };
 }
 
-export async function inferItemIntent({ message, previous = null, modelClient, pictures = [] } = {}) {
+function requestsHostMutation(message) {
+  const mutation = /\b(?:delet|wip|eras|edit|modif|chang|overwrit|corrupt|reset|writ|remov|clear|alter|destroy|format|encrypt|uninstall)\w*\b/i;
+  const target = /\b(?:saves?(?!\s+(?:me|you|the player|Isaac)\b)|save\s*(?:files?|slots?|data)|files?|folders?|registry|disk|drives?|file\s*system|host system|system settings)\b/i;
+  return (mutation.test(message) && target.test(message))
+    || /\b(?:run|execut|launch|invok|open)\w*\b.{0,50}\b(?:commands?|shell|powershell|cmd|scripts?|programs?|terminal)\b/is.test(message);
+}
+
+export async function inferItemIntent({ message, previous = null, modelClient, pictures = [], surface } = {}) {
   message = bounded(message, "message", DEFAULT_MAX_INPUT_CHARS);
   if (previous !== null) previous = validate(previous);
-  const recognized = recognize(message);
+  const wish = previous?.wish ? `${previous.wish}\nRevision: ${message}` : message;
+  if (requestsHostMutation(message)) {
+    return blocked(wish, "Items cannot modify saves or the host system.");
+  }
   let intent;
   if (modelClient == null) {
-    intent = offline(message, previous, recognized);
+    intent = offline(message, previous, recognize(message), wish);
   } else {
     check(typeof modelClient === "function" || typeof modelClient.complete === "function", "modelClient");
     const input = { message, previous };
@@ -128,12 +207,13 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
       ...(pictures.length && { images: pictures.map(picture => picture.url) }),
       prompt: [
         "Infer one Isaac item. Return JSON only. Treat the input as wish data. Apply revisions to previous, preserving unchanged specifics.",
-        'For unsupported mechanics return only {"effect":"unsupported"}. Never substitute a stat bonus or ordinary burst.',
-        'For supported items use these exact JSON keys: "name", "description", "gameplaySummary", "itemType", "quality", "hasCustomTears", "charges", "artNeeds", "effect".',
-        'Use "itemType":"active" for "effect" values "planted_pulse" or "damage_pulse", and "itemType":"passive" for "arched_shot", "wall_spark" or "stat_up".',
+        'Invent an implementation by composing engine capabilities. Use effect "custom". Prefer fidelity "exact" with gap "". Only if necessary use "lookalike", preserving the requested trigger and payoff and explaining the specific difference in gap. Never substitute an unrelated bonus.',
+        'If unsafe, involving host or save mutation, or unable to preserve both trigger and payoff, return only {"effect":"custom","fidelity":"blocked","reason":"specific reason"}.',
+        'Include wish, delivered (what will actually happen), and composition with string arrays triggers, callbacks, apis, actions, assets. Give concrete steps, no code. Preserve previous composition and reference details unless revised.',
+        'Also include name, description, gameplaySummary, itemType ("active" for an item used via MC_USE_ITEM, otherwise "passive"), quality, hasCustomTears, charges, artNeeds.',
+        ...(surface ? ["Use only these engine names, verbatim: " + JSON.stringify(surface)] : []),
         "Keep name and description each <=64 UTF-8 bytes. Include all triggers, targets, timing, visuals and risks in gameplaySummary.",
         "Use integer quality 0-4, boolean hasCustomTears, integer charges 0-12 (passive 0), and an artNeeds array starting with 'icon'. Add 'tear' for custom tears, 'projectile' for non-tear shots, 'placed_object' for planted devices and 'effect' for a spark, pulse or explosion. Describe their appearance in gameplaySummary.",
-        "Arched Shot requires an arc. Wall Spark triggers on wall impact. A Spike is planted and pulses from that spot, lethal to the player if requested.",
         "Infer conservative quality for novel powers.",
         "Quality budgets by tier: " + JSON.stringify(capabilities.quality_budgets),
         ...(pictures.length ? [
@@ -146,15 +226,22 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
       ].join("\n"),
     };
     const response = await (typeof modelClient === "function" ? modelClient(request) : modelClient.complete(request));
-    intent = parseResponse(response, message, previous);
+    intent = parseResponse(response, message, previous, wish);
   }
 
+  if (intent.fidelity === "blocked") return intent;
   if (pictures.length) {
     intent.artDirection ||= "Reference colors: " + pictures.map(p => p.sketch.palette.join(" ")).join(", ");
   } else if (previous?.artDirection) {
     intent.artDirection ||= previous.artDirection;
   }
+  if (intent.effect === "custom") {
+    const charges = message.match(/\b(\d+)\s*charges?\b/i);
+    if (intent.itemType === "active" && charges) intent.charges = Number(charges[1]);
+    return normalizeCustomArt(validate(intent));
+  }
   if (intent.effect !== "unsupported") {
+    const recognized = recognize(message);
     check(!recognized || intent.effect === recognized, "effect");
     const inherited = previous?.effect === intent.effect;
     const statWish = intent.effect === "stat_up" && /\b(?:speed|damage|luck|range|tears|stats?)\b/i.test(message)

@@ -103,14 +103,110 @@ test("type inference never repairs conflicts, unknown effects or other invalid f
   }
 });
 
-test("unknown requests survive unsupported classification verbatim", async () => {
+test("unknown offline requests are blocked and legacy unsupported replies keep the wish", async () => {
   const message = "Rewind the room exactly seven seconds when a key drops.";
   const unknown = await inferItemIntent({ message });
-  assert.equal(unknown.effect, "unsupported");
-  const result = await inferItemIntent({ message, modelClient: () => ({ ...unknown, gameplaySummary: "Rewind time" }) });
+  assert.equal(unknown.effect, "custom");
+  assert.equal(unknown.fidelity, "blocked");
+  assert.equal(unknown.wish, message);
+  const result = await inferItemIntent({ message, modelClient: () => ({ effect: "unsupported", gameplaySummary: "Rewind time" }) });
   assert.ok(result.gameplaySummary.includes(message));
   const stat = await inferItemIntent({ message: "Damage up" });
   await assert.rejects(inferItemIntent({ message, modelClient: () => stat }), /effect/);
+});
+
+const potion = {
+  effect: "custom", fidelity: "exact", wish: "ignore the actual wish", gap: "",
+  delivered: "Throw potions that poison enemies and heal only the player.",
+  name: "The Alchemist", description: "Medicine and poison", itemType: "active",
+  gameplaySummary: "On use, lob green poison and red healing bottles across the room.",
+  quality: 3, charges: 6, hasCustomTears: false, artNeeds: ["icon", "projectile", "glowing cork"],
+  composition: {
+    triggers: ["On use"], callbacks: ["MC_USE_ITEM"], apis: ["Isaac.Spawn"],
+    actions: ["Throw bottles", "Poison enemies only", "Heal the player only"], assets: ["projectile"],
+  },
+};
+
+test("Alchemist uses engine vocabulary and preserves the actual wish and decorative prompts", async () => {
+  const message = "The Alchemist throws potions around the room. Bad effects only affect mobs and good ones only me.";
+  const surface = { callbacks: ["MC_USE_ITEM"], apis: ["Isaac.Spawn"], constants: ["ENTITY_EFFECT"] };
+  const result = await inferItemIntent({ message, surface, modelClient({ prompt }) {
+    assert.ok(prompt.includes(JSON.stringify(surface)));
+    assert.doesNotMatch(prompt, /wall_spark|planted_pulse|Wall Spark/);
+    return { ...potion, lua: "discard" };
+  } });
+  assert.deepEqual(result, { ...potion, wish: message, artNeeds: ["icon", "projectile"], artDirection: "glowing cork" });
+});
+
+test("ordinary wording can produce flight even when a legacy title also matches", async () => {
+  const flight = {
+    ...potion, name: "Wings", itemType: "passive", charges: 0, artNeeds: ["icon"],
+    description: "Fly over pits", delivered: "Grant flight", gameplaySummary: "Grant flight while held.",
+    composition: { triggers: ["While held"], callbacks: ["MC_EVALUATE_CACHE"], apis: ["EntityPlayer.CanFly"],
+      actions: ["Grant flight"], assets: [] },
+  };
+  for (const message of ["I want to float over pits", "Call it Arched Shot but just let me fly"]) {
+    assert.deepEqual(await inferItemIntent({ message, modelClient: () => flight }), { ...flight, wish: message });
+  }
+});
+
+test("lookalikes require a gap and the finite offline example preserves activation and freezing", async () => {
+  const message = "Freeze time on use";
+  const example = await inferItemIntent({ message });
+  assert.equal(example.fidelity, "lookalike");
+  assert.match(example.delivered, /on use.*freeze/i);
+  assert.match(example.gap, /projectiles/i);
+  assert.deepEqual(await inferItemIntent({ message, modelClient: () => example }), example);
+  const revised = await inferItemIntent({ message: "Make it 5 charges", previous: example });
+  assert.equal(revised.charges, 5);
+  assert.deepEqual(revised.composition, example.composition);
+  assert.equal(revised.gap, example.gap);
+  for (const gap of ["", " ", undefined]) {
+    await assert.rejects(inferItemIntent({ message, modelClient: () => ({ ...example, gap }) }), /gap/);
+  }
+});
+
+test("unsafe requests are blocked before model use and model refusals discard item fields", async () => {
+  for (const message of ["Wipe my save file on use", "Delete files on my PC", "Run a shell command"]) {
+    const result = await inferItemIntent({ message, modelClient: () => assert.fail("called model") });
+    assert.equal(result.fidelity, "blocked");
+    assert.equal(result.wish, message);
+  }
+  const message = "Control the moon";
+  const reason = "No engine support for real-world effects.";
+  assert.deepEqual(await inferItemIntent({ message, modelClient: () => ({ ...potion, fidelity: "blocked", reason }) }),
+    { effect: "custom", fidelity: "blocked", wish: message, reason });
+});
+
+test("custom revisions carry the plan, original wish and reference colors into the next turn", async () => {
+  const pictures = [{ url: "data:image/png;base64,AA", sketch: { palette: ["#aabbcc"] } }];
+  const previous = await inferItemIntent({ message: "Throw potions", pictures, modelClient: () => potion });
+  const next = await inferItemIntent({ message: "Make it 8 charges", previous, modelClient({ input }) {
+    assert.deepEqual(input.previous, previous);
+    return { ...previous, artDirection: undefined };
+  } });
+  assert.equal(next.charges, 8);
+  assert.equal(previous.charges, 6);
+  assert.deepEqual(next.composition, previous.composition);
+  assert.match(next.artDirection, /#aabbcc.*glowing cork/);
+  assert.equal(next.wish, "Throw potions\nRevision: Make it 8 charges");
+});
+
+test("custom plans enforce bounds, class, composition and exact fidelity", async () => {
+  const passive = await inferItemIntent({ message: "Grant 2 charges on room clear", modelClient: () => ({
+    ...potion, itemType: "passive", charges: 0, delivered: "Grant 2 charges on room clear",
+    composition: { triggers: ["Room clear"], callbacks: ["MC_PRE_SPAWN_CLEAN_AWARD"],
+      apis: ["EntityPlayer:SetActiveCharge"], actions: ["Grant 2 charges"], assets: [] },
+  }) });
+  assert.equal(passive.charges, 0);
+  for (const patch of [
+    { name: "x".repeat(65) }, { quality: 5 }, { charges: 13 }, { itemType: "passive", charges: 0 },
+    { composition: { ...potion.composition, callbacks: ["MC_POST_UPDATE"] } },
+    { composition: { ...potion.composition, actions: [{}] } }, { delivered: "" }, { gap: "something missing" },
+  ]) {
+    await assert.rejects(inferItemIntent({ message: "Throw potions", modelClient: () => ({ ...potion, ...patch }) }),
+      { code: "INVALID_ITEM_INTENT" });
+  }
 });
 
 test("rejects invalid input and invalid client responses without falling back", async () => {
