@@ -50,7 +50,8 @@ test("vision sends resized pictures only for intent, text models receive sketche
         return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(draft) } }] }) };
       },
     });
-    const previous = await inferItemIntent({ message: "Damage up", modelClient, pictures });
+    const previous = await inferItemIntent({ message: "Damage up", modelClient, pictures, maxOutputTokens: 32768 });
+    assert.equal(requests[0].max_tokens, 32768);
     const next = await inferItemIntent({ message: "Make it stronger", previous, modelClient });
     assert.equal(next.artDirection, "Crimson gem");
     const content = requests[0].messages[1].content;

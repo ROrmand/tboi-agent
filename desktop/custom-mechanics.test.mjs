@@ -176,7 +176,8 @@ test("a novel mechanic passes Send, discloses a later approximation and survives
     rootDir, library: createItemLibrary({ rootDir }), getSession: closed,
     infer: inferItemIntent, build: buildChatPackage, checkEffect: assertItemEffect,
     install: args => installChatItem(args, closed), getBackend: () => "placeholder",
-    modelClient({ kind, input }) {
+    modelClient({ kind, input, maxOutputTokens }) {
+      assert.equal(maxOutputTokens, proposal === flight ? 8192 : 12345);
       if (kind === "intent") {
         if (proposal !== flight) assert.equal(input.previous.composition.apis[1], "EntityPlayer.CanFly");
         return structuredClone(proposal);
@@ -199,11 +200,11 @@ test("a novel mechanic passes Send, discloses a later approximation and survives
   assert.equal((await readFile(installed, "utf8")).trim(), flightLua);
   const gap = "Pits stay in the room. Other players still need their own way across.";
   proposal = { ...flight, wish: "Turn every pit into a permanent bridge for everyone.", fidelity: "lookalike", gap };
-  const next = await chat.send({ itemId, message: proposal.wish });
+  const next = await chat.send({ itemId, message: proposal.wish, maxOutputTokens: 12345 });
   assert.equal(next.messages.at(-1).content.split(gap).length, 2);
   assert.equal((await createItemLibrary({ rootDir }).get(itemId)).intent.gap, gap);
   lua = flightLua.replace("player.CanFly = true", "player:InventedPower()");
-  await assert.rejects(chat.send({ itemId, message: "Make the wings silver" }));
+  await assert.rejects(chat.send({ itemId, message: "Make the wings silver", maxOutputTokens: 12345 }));
   assert.equal(repairs, 2);
   assert.deepEqual(await chat.open(itemId), next);
   assert.equal((await readFile(installed, "utf8")).trim(), flightLua);

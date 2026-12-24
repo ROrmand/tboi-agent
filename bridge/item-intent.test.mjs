@@ -4,6 +4,16 @@ import { inferItemIntent } from "./item-intent.mjs";
 
 const spike = "Place it in the middle like the Spike in Valorant. A big pulse from where I planted it can instantly kill you.";
 
+test("truncated and empty model replies give actionable errors before parsing", async () => {
+  for (const [finish_reason, content, code] of [
+    ["length", null, "MODEL_TOKEN_LIMIT"], ["length", "{", "MODEL_TOKEN_LIMIT"],
+    ["stop", null, "MODEL_EMPTY_RESPONSE"], ["stop", " ", "MODEL_EMPTY_RESPONSE"],
+  ]) {
+    const modelClient = () => ({ choices: [{ finish_reason, message: { content } }] });
+    await assert.rejects(inferItemIntent({ message: "Throw a flask", modelClient }), { code });
+  }
+});
+
 test("sparse titles imply specific tear behavior and asset needs", async () => {
   for (const [message, effect, mechanic] of [
     ["Arched Shot", "arched_shot", /in an arc/i],

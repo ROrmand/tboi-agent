@@ -1,4 +1,7 @@
-﻿export function stripIpcErrorPrefix(error, fallback = "Unexpected workbench error.") {
+﻿import { DEFAULT_GENERATION_TOKENS, MIN_GENERATION_TOKENS, MAX_GENERATION_TOKENS,
+  validGenerationBudget } from "../bridge/generation-budget.mjs";
+
+export function stripIpcErrorPrefix(error, fallback = "Unexpected workbench error.") {
   const raw =
     typeof error === "string"
       ? error
@@ -199,6 +202,25 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   const get = id => doc.getElementById(id);
   const message = get("message");
   const drawer = get("drawer");
+  const limit = get("token-limit");
+  const storageKey = "workbench.generationTokens";
+  let maxOutputTokens = DEFAULT_GENERATION_TOKENS;
+  try {
+    const saved = Number(doc.defaultView?.localStorage.getItem(storageKey));
+    if (validGenerationBudget(saved)) maxOutputTokens = saved;
+  } catch { /* Storage may be disabled. Keep the session setting. */ }
+  limit.min = MIN_GENERATION_TOKENS;
+  limit.max = MAX_GENERATION_TOKENS;
+  limit.value = String(maxOutputTokens);
+  function saveLimit() {
+    const value = Number(limit.value);
+    if (!validGenerationBudget(value)) return;
+    maxOutputTokens = value;
+    try {
+      doc.defaultView?.localStorage?.setItem(storageKey, String(value));
+    } catch { /* Continue with the current session setting. */ }
+  }
+  limit.addEventListener("change", saveLimit);
   const drafts = new Map();
   let references = [];
   let records = [];
@@ -345,6 +367,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
 
   function controls() {
     message.disabled = busy;
+    limit.disabled = busy;
     get("attach").disabled = busy || references.length >= 4;
     get("references").inert = busy;
     get("send").disabled = busy || !message.value.trim();
@@ -469,6 +492,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   });
   get("composer").addEventListener("submit", event => {
     event.preventDefault();
+    saveLimit();
     const text = message.value.trim();
     if (!text) return;
     return run(async () => {
@@ -482,7 +506,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       sending = startActivity(length + 1);
       thread({ role: "user", content: text, references: pictures });
       try {
-        const input = { itemId: current?.itemId ?? null, message: text };
+        const input = { itemId: current?.itemId ?? null, message: text, maxOutputTokens };
         if (pictures.length) input.references = pictures;
         const record = await api.sendMessage(input);
         records = [record, ...records.filter(item => item.itemId !== record.itemId)];

@@ -307,7 +307,7 @@ const item = {
   messages: [{ role: "user", content: "Make a bottle" }, { role: "assistant", content: "Done" }],
 };
 
-async function fixture(overrides = {}, confirmAction = () => true) {
+async function fixture(overrides = {}, confirmAction = () => true, localStorage) {
   const html = await readFile(path.join(rootDir, "workbench", "index.html"), "utf8");
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [id, mockElement()]));
   let progress;
@@ -318,12 +318,30 @@ async function fixture(overrides = {}, confirmAction = () => true) {
     ...overrides,
   };
   const mounted = mountWorkbench({
-    doc: { getElementById: id => elements[id], createElement: mockElement },
+    doc: { defaultView: { localStorage }, getElementById: id => elements[id], createElement: mockElement },
     compact: { matches: false, addEventListener() {} }, api, confirmAction,
   });
   await mounted.ready;
   return { ...elements, ...mounted, progressEvent: line => progress?.(line) };
 }
+
+test("composer saves the token limit between launches and sends the chosen value", async () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+  const first = await fixture({}, undefined, storage);
+  const limit = first["token-limit"];
+  assert.equal(limit.value, "8192");
+  limit.value = "12400";
+  limit.fire("change");
+  limit.value = "99999";
+  limit.fire("change");
+  let sent;
+  const next = await fixture({ sendMessage(input) { sent = input; return item; } }, undefined, storage);
+  assert.equal(next["token-limit"].value, "12400");
+  next.message.value = "Test";
+  await next.composer.fire("submit");
+  assert.equal(sent.maxOutputTokens, 12400);
+});
 
 test("chat sends once, shows progress, and replaces the same library row on follow-up", async () => {
   const calls = [];
@@ -370,8 +388,8 @@ test("chat sends once, shows progress, and replaces the same library row on foll
   ui.message.value = "brighter";
   await ui.composer.fire("submit");
   assert.deepEqual(calls, [
-    { itemId: null, message: "Make a bottle" },
-    { itemId: "bottle", message: "brighter" },
+    { itemId: null, message: "Make a bottle", maxOutputTokens: 8192 },
+    { itemId: "bottle", message: "brighter", maxOutputTokens: 8192 },
   ]);
   assert.equal(ui.items.children.length, 1);
   assert.match(ui.items.children[0].title, /Brighter bottle/);
@@ -495,7 +513,7 @@ test("pictures stay with their draft through removal, switching items and retryi
   const references = ["png", "webp", "png"].map(type => `data:image/${type};base64,AQ==`);
   assert.deepEqual(ui.references.children.map(frame => frame.children[0].src), references);
   await ui.composer.fire("submit");
-  assert.deepEqual(calls[1], { itemId: null, message: "Match these", references });
+  assert.deepEqual(calls[1], { itemId: null, message: "Match these", maxOutputTokens: 8192, references });
   assert.equal(ui.references.children.length, 0);
   assert.deepEqual(ui.messages.children[0].children[0].children.map(frame => frame.children[0].src), references);
   await ui["new-item"].click();

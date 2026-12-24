@@ -164,7 +164,8 @@ footer { width: min(100% - 48px,760px); padding: 6px 0 28px }
 textarea { background: transparent; outline: none !important; width: 100%; resize: none; border: 0; font-size: 16px; field-sizing: content; min-height: 52px; max-height: 22vh }
 textarea::placeholder,#art-status { color: var(--muted) }
 #art-status:not(:empty) { font-size: 14px; margin-bottom: 8px; max-height: 12vh; overflow: auto }
-#attach { margin-left: auto; flex: none; border: 2px dashed; border-radius: 7px 5px 9px 6px }
+#composer .toolbar { gap: 8px; flex-wrap: wrap }
+#attach { margin-right: auto; width: 36px; height: 36px; padding: 0; font: bold 23px/1 sans-serif; flex: none; border: 2px dashed; border-radius: 7px 5px 9px 6px }
 #picture-note { display: block; color: var(--muted); margin: 9px 0 }
 .pictures { display: flex; flex-wrap: wrap; gap: 12px }
 #messages .pictures { margin-top: 8px }
@@ -178,6 +179,11 @@ textarea::placeholder,#art-status { color: var(--muted) }
 [role=alert]:not(:empty) { margin: 10px 0; max-height: 16vh; overflow: auto }
 dialog { margin: 0 0 0 auto; height: 100%; max-height: 100%; width: min(500px,100%); max-width: 100%; color: inherit; border: none; border-left: 3px solid; padding: 24px }
 dialog::backdrop { background: #241c1970 }
+.budget { display: flex; align-items: center; gap: 4px; padding: 6px 9px; font-size: 14px; color: #594238; border: 1px solid #927d66; border-radius: 7px; background: #f5e8d4 }
+.budget:focus-within { outline: 2px solid var(--ink) }
+#token-limit { width: 7.5ch; font: 600 15px/1.4 Consolas, monospace; color: inherit; padding: 0; border: none; background: transparent; outline: none }
+#token-limit:invalid { color: var(--red) }
+@media (max-width: 385px) { #composer #send { padding-inline: 9px } #composer .toolbar { gap: 5px } }
 dialog h3 { margin: 26px 0 8px; font-size: 20px }
 dialog p { color: #504139; font-size: 14px }
 #close { font-size: 24px }

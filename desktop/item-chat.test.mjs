@@ -46,6 +46,14 @@ function fixture(overrides = {}) {
   return { chat, entries, calls };
 }
 
+test("IPC rejects invalid token budgets before starting generation", async () => {
+  const { chat, calls } = fixture();
+  for (const maxOutputTokens of [0, 511, 32769, 1234.5, null, "8192"]) {
+    await assert.rejects(chat.send({ message: "Test", maxOutputTokens }), /token limit/);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test("one send checks before install, rename keeps identity and conversation", async () => {
   const { chat, calls } = fixture();
   const first = await chat.send({ message: "Big Hit" });

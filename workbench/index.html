@@ -47,7 +47,12 @@
         <small id="picture-note" hidden>Add a message. Send shares these pictures with the configured model.</small>
         <textarea id="message" rows="2" aria-label="Message" placeholder="Describe your item…"></textarea>
         <div class="toolbar">
-          <button id="attach" type="button" title="Choose, drop or paste up to 4 static PNG, JPEG or WebP pictures (5 MiB each)">+ Attach</button>
+          <button id="attach" type="button" aria-label="Attach reference pictures" title="Attach pictures. Choose, drop or paste up to 4 static PNG, JPEG or WebP pictures (5 MiB each)">+</button>
+          <label class="budget" title="512 to 32,768 tokens per model call, including reasoning. Design and each repair count separately. Higher limits can increase time and cost.">
+            <input id="token-limit" type="number" step="1" required aria-label="Tokens per model call" aria-describedby="token-help">
+            tokens
+          </label>
+          <small id="token-help" hidden>512 to 32,768 tokens per call including reasoning. Default 8,192. Each repair counts separately.</small>
           <button id="send" type="submit" disabled>Send <span aria-hidden="true">↑</span></button>
         </div>
       </form>

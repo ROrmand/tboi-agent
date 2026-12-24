@@ -1,4 +1,5 @@
-﻿import { randomBytes } from "node:crypto";
+﻿import { DEFAULT_GENERATION_TOKENS, validGenerationBudget } from "../bridge/generation-budget.mjs";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -73,6 +74,8 @@ export function createItemChat({
   async function send(input, onProgress = () => {}) {
     const message = typeof input?.message === "string" ? input.message.trim() : "";
     if (!message || message.length > 4000) throw new Error("Enter an idea in 1–4000 characters.");
+    const { maxOutputTokens = DEFAULT_GENERATION_TOKENS } = input;
+    if (!validGenerationBudget(maxOutputTokens)) throw new Error("Invalid token limit. Check the value beside Send.");
     const id = input.itemId;
     if (id != null) checkId(id);
     onProgress("Checking Isaac and the item library");
@@ -89,7 +92,7 @@ export function createItemChat({
       }
       let intent;
       try {
-        intent = await infer({ message, previous, modelClient, pictures, onProgress });
+        intent = await infer({ message, previous, modelClient, pictures, onProgress, maxOutputTokens });
       } catch (error) {
         if (error.code !== "INVALID_ITEM_INTENT" && error.code !== "MODEL_INVALID_JSON") throw error;
         throw malformedIntent();
@@ -110,7 +113,7 @@ export function createItemChat({
       try {
         const packageDir = path.join(temp, "package");
         await build({
-          packageDir, itemId, intent, message, modelClient,
+          packageDir, itemId, intent, message, modelClient, maxOutputTokens,
           onProgress(stage) {
             const labels = {
               author: "Writing item.lua and collectible XML",

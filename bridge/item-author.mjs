@@ -18,6 +18,7 @@ import {
   parseXmlDocument,
   validateItemPackage,
 } from "./item-validate.mjs";
+import { MAX_GENERATION_TOKENS } from "./generation-budget.mjs";
 import { generateWorkbenchArt } from "./workbench-art.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -502,17 +503,21 @@ function buildModelRepairPrompt(
   return boundText(text, maxInputChars);
 }
 
-function parseModelResponsePayload(rawResponse) {
-  let candidate = rawResponse;
-
-  // Support OpenAI/Nebius chat completion response shape.
-  if (
-    isPlainObject(candidate) &&
-    Array.isArray(candidate.choices) &&
-    typeof candidate.choices[0]?.message?.content === "string"
-  ) {
-    candidate = candidate.choices[0].message.content;
+export function modelContent(response) {
+  if (!Array.isArray(response?.choices)) return response;
+  const choice = response.choices[0];
+  if (choice?.finish_reason === "length") {
+    throw new ItemAuthorError("MODEL_TOKEN_LIMIT", "The model reached its token limit before finishing. Increase the limit beside Send or simplify the request.");
   }
+  const content = choice?.message?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    throw new ItemAuthorError("MODEL_EMPTY_RESPONSE", "The model returned no content. Your draft is still here. Try sending it again.");
+  }
+  return content;
+}
+
+function parseModelResponsePayload(rawResponse) {
+  let candidate = modelContent(rawResponse);
 
   if (typeof candidate === "string") {
     const trimmed = candidate.trim();
@@ -710,13 +715,13 @@ export function createHttpModelComplete(options = {}) {
       request?.maxOutputTokens,
       DEFAULT_MAX_OUTPUT_TOKENS,
       128,
-      4096,
+      MAX_GENERATION_TOKENS,
     );
 
     let response;
     try {
       response = await fetchFn(`${baseUrl}/chat/completions`, {
-        signal: AbortSignal.timeout(options.timeoutMs || 60_000),
+        signal: AbortSignal.timeout(options.timeoutMs || (maxTokens > 4096 ? 180_000 : 60_000)),
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -809,7 +814,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
     options.maxOutputTokens,
     DEFAULT_MAX_OUTPUT_TOKENS,
     128,
-    4096,
+    MAX_GENERATION_TOKENS,
   );
 
   const completeFn =
@@ -826,7 +831,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
     async draft({ input, maxOutputTokens = defaultMaxOutputTokens }) {
       const trusted = normalizeTrustedInput(input);
       const boundedInput = buildBoundedModelInput(trusted, maxInputChars, options.preserveNotes);
-      const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, 4096);
+      const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, MAX_GENERATION_TOKENS);
       const request = {
         kind: "draft",
         input: boundedInput,
@@ -846,7 +851,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
     }) {
       const trusted = normalizeTrustedInput(input);
       const boundedInput = buildBoundedModelInput(trusted, maxInputChars, options.preserveNotes);
-      const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, 4096);
+      const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, MAX_GENERATION_TOKENS);
       const cleanPrevious = {
         spec: previousDraft?.spec ?? null,
         xml: typeof previousDraft?.xml === "string" ? previousDraft.xml : "",
@@ -1073,7 +1078,7 @@ export async function authorItemPackage({
     maxOutputTokens,
     DEFAULT_MAX_OUTPUT_TOKENS,
     128,
-    4096,
+    MAX_GENERATION_TOKENS,
   );
 
   const activeProvider = provider || createAuthorProvider({ mode: "template" });

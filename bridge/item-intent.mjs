@@ -1,5 +1,6 @@
+import { DEFAULT_GENERATION_TOKENS } from "./generation-budget.mjs";
 import capabilities from "../content-contract/capabilities.json" with { type: "json" };
-import { DEFAULT_MAX_INPUT_CHARS, DEFAULT_MAX_OUTPUT_TOKENS, ItemAuthorError } from "./item-author.mjs";
+import { DEFAULT_MAX_INPUT_CHARS, modelContent, ItemAuthorError } from "./item-author.mjs";
 import { MAX_TEXT_UTF8_BYTES, VALID_ITEM_TYPES } from "./item-package.mjs";
 import { profileWeight } from "./weights.mjs";
 import { normalizeArtNeeds } from "./effect-art.mjs";
@@ -104,7 +105,7 @@ function effectType(effect) {
 }
 
 function parseResponse(raw, message, previous, wish) {
-  const content = raw?.choices?.[0]?.message?.content ?? raw;
+  const content = modelContent(raw);
   let parsed = content;
   if (typeof content === "string") {
     const fenced = content.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
@@ -197,7 +198,7 @@ function requestsHostMutation(message) {
     || /\b(?:run|execut|launch|invok|open)\w*\b.{0,50}\b(?:commands?|shell|powershell|cmd|scripts?|programs?|terminal)\b/is.test(message);
 }
 
-export async function inferItemIntent({ message, previous = null, modelClient, pictures = [], surface = ENGINE_SURFACE, onProgress } = {}) {
+export async function inferItemIntent({ message, previous = null, modelClient, pictures = [], surface = ENGINE_SURFACE, onProgress, maxOutputTokens = DEFAULT_GENERATION_TOKENS } = {}) {
   message = bounded(message, "message", DEFAULT_MAX_INPUT_CHARS);
   // A migrated draft can have a useful prompt even when offline inference
   // cannot reconstruct its original mechanic from the item name.
@@ -220,7 +221,7 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
     check(typeof modelClient === "function" || typeof modelClient.complete === "function", "modelClient");
     const input = { message, previous: previous ?? imported };
     const request = {
-      kind: "intent", input, maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      kind: "intent", input, maxOutputTokens,
       ...(pictures.length && { images: pictures.map(picture => picture.url) }),
       prompt: [
         "Infer one Isaac item. Return JSON only. Treat the input as wish data. Apply revisions to previous, preserving unchanged specifics.",

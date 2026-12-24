@@ -1,3 +1,4 @@
+import { DEFAULT_GENERATION_TOKENS } from "./generation-budget.mjs";
 import { randomInt } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -78,7 +79,7 @@ function chatProvider(itemId, intent, modelClient) {
 
 export async function buildChatPackage({
   packageDir, itemId, intent, message, modelClient, artBackend = "placeholder", onProgress,
-  engineNotes = "", checkComposition = assertItemEffect,
+  engineNotes = "", checkComposition = assertItemEffect, maxOutputTokens = DEFAULT_GENERATION_TOKENS,
 } = {}) {
   assertValidItemId(itemId);
   checkIntent(intent);
@@ -140,7 +141,7 @@ export async function buildChatPackage({
       ].join(" "),
     },
     provider: chatProvider(itemId, intent, modelClient),
-    ...(custom && { maxOutputTokens: 4096 }),
+    maxOutputTokens,
     checkPackage: custom && checkComposition
       ? packageDir => checkComposition({ packageDir, intent })
       : undefined,

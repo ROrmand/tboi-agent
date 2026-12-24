@@ -272,6 +272,7 @@ async function runSmokeTest(win) {
         return {
           library: Array.isArray(items) && document.querySelector("#count").textContent === String(items.length),
           advanced, enabled, reference,
+          tokens: Boolean(document.querySelector("#composer #token-limit")?.checkValidity()),
           composer: Boolean(document.querySelector("textarea")),
           send: buttons.some(b => /send/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
           newItem: buttons.some(b => /new item/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
