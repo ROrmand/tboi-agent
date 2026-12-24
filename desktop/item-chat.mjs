@@ -13,6 +13,16 @@ function checkId(itemId) {
   }
 }
 
+function unsupportedEffect(message, malformed = false) {
+  if (/\bpotions?\b/i.test(message) && /\b(?:throw\w*|toss\w*|lob\w*|splash\w*)\b/i.test(message)) {
+    return new Error("I can't build thrown potions with separate effects for enemies and players yet. Your draft is still here.");
+  }
+  if (malformed) {
+    return new Error("I couldn't read the generated item details. Your draft is still here. Try sending it again.");
+  }
+  return new Error("I can't build that mechanic yet. I can build stat boosts or a damage pulse on use. Your draft is still here.");
+}
+
 export function createItemChat({
   library, infer, build, checkEffect, install, uninstall, modelClient,
   getBackend, getSession, smoke = false, rootDir = os.tmpdir(),
@@ -69,10 +79,14 @@ export function createItemChat({
         const original = await infer({ message: current.name });
         previous = { ...original, name: current.name, gameplaySummary: previous || current.description };
       }
-      const intent = await infer({ message, previous, modelClient, pictures });
-      if (intent.effect === "unsupported") {
-        throw new Error("I can't build that effect yet. Try a different mechanic.");
+      let intent;
+      try {
+        intent = await infer({ message, previous, modelClient, pictures });
+      } catch (error) {
+        if (error.code !== "INVALID_ITEM_INTENT" && error.code !== "MODEL_INVALID_JSON") throw error;
+        throw unsupportedEffect(message, true);
       }
+      if (intent.effect === "unsupported") throw unsupportedEffect(message);
       const slug = slugifyItemId(intent.name, message, intent.itemType);
       let itemId = id ?? slug;
       if (!current && await library.get(itemId)) {

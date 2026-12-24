@@ -100,6 +100,31 @@ test("Send installs into an isolated mod, survives library restart and removes t
   assert.doesNotMatch(await readFile(xml, "utf8"), /Big Hit/);
 });
 
+test("Alchemist with two references explains unsupported potion mechanics before authoring", async () => {
+  const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: "red" } }).png().toBuffer();
+  const references = Array(2).fill("data:image/png;base64," + png.toString("base64"));
+  const message = "Create The Alchemist who throws potions around the room. Bad effects only affect mobs and good effects only the player.";
+  for (const reply of [{ effect: "unsupported" }, { itemType: "familiar", effect: "potion_throw" }]) {
+    const { chat, calls } = fixture({
+      infer: inferItemIntent,
+      modelClient(request) {
+        assert.equal(request.images.length, 2);
+        return reply;
+      },
+    });
+    await assert.rejects(chat.send({ message, references }), /thrown potions.*enemies and players/);
+    assert.deepEqual(calls, ["migrate"]);
+    assert.deepEqual(await chat.list(), []);
+  }
+});
+
+test("malformed model output stays distinct from provider errors", async () => {
+  const broken = fixture({ infer: inferItemIntent, modelClient: () => "broken" });
+  await assert.rejects(broken.chat.send({ message: "Damage up" }), /draft is still here/);
+  const offline = fixture({ infer: inferItemIntent, modelClient() { throw new Error("Offline"); } });
+  await assert.rejects(offline.chat.send({ message: "Damage up" }), /Offline/);
+});
+
 test("failed install or removal preserves the library entry", async () => {
   const { chat, entries } = fixture({
     install: () => ({ installed: false, message: "Install blocked" }),
