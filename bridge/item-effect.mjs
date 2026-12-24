@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_FILES } from "./item-package.mjs";
 import { assertCustomEffect } from "./item-custom-effect.mjs";
+import { ENGINE_SURFACE } from "./engine-surface.mjs";
 
 // After syntax validation, inspect the author's inline callback form without
 // executing generated code. Keep a sentinel for strings so tokens cannot join.
@@ -95,7 +96,7 @@ function hasEffect(code, { itemType, effect }) {
   });
 }
 
-export async function assertItemEffect({ packageDir, intent, surface }) {
+export async function assertItemEffect({ packageDir, intent, surface = ENGINE_SURFACE }) {
   let source;
   try {
     source = await readFile(path.join(packageDir, PACKAGE_FILES.LUA), "utf8");

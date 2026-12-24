@@ -2,7 +2,7 @@
 
 Describe an item. Generate its mechanics. Pick it up and play with it in **The Binding of Isaac: Repentance+**, without restarting your run.
 
-The mod combines a local Node bridge, Nebius Token Factory, and a custom REPENTOGON binding. Generated content is validated data consumed by fixed Lua handlers, never model-written code. Choose placeholder icons for quick setup or ComfyUI for generated artwork.
+The in-game Creator uses validated data and fixed Lua handlers. For more inventive mechanics, the desktop workbench can write and install model-authored Lua while Isaac is closed. Both workflows support placeholder icons and ComfyUI artwork.
 
 ## Beta status
 
@@ -37,7 +37,13 @@ For another Steam library, add `--isaac-directory "D:\SteamLibrary\steamapps\com
 
 See the [complete human walkthrough](docs/SETUP.md), including manual setup, or give your assistant the [agent setup protocol](docs/AGENT_SETUP.md). Both use the same CLI.
 
-## Your first item
+## Desktop item chat (source checkout)
+
+With Isaac closed, run `npm run workbench`. Describe a new active or passive item, optionally attach a reference picture, and send. Try “Throw a flask that poisons enemies and heals me if I stand in the splash.” The workbench checks the proposed engine operations, generates Lua and art, and attempts installation automatically. Follow up in the same conversation to revise the item.
+
+Chat explains any approximation. Static checks cannot guarantee correct behavior or balance. The source checkout includes playtesting instructions in `docs/CUSTOM_MECHANICS.md`. The release ZIP omits the desktop workbench.
+
+## Your first item in the in-game Creator
 
 1. Leave the bridge terminal open and launch Isaac through REPENTOGON.
 2. Enable **Live Sprite Swap Demo** in Mods. Its name/folder is retained to preserve save identity; do not install a second copy alongside it. Disable unrelated mods for the first test.
@@ -61,8 +67,8 @@ ComfyUI setup is in [SETUP.md](docs/SETUP.md#optional-generated-art). Restart th
 
 ## Limits, saves, and privacy
 
-- Typed generation creates passive collectibles; active and familiar generation have restrictions documented in the engineering notes.
-- Effects are bounded by the capability catalog. Current artwork allocation is 128 slots; item IDs and artwork reservations have separate limits. Never delete ledgers or artwork to bypass capacity.
+- In-game typed generation creates passive collectibles using the capability catalog. Desktop chat can combine supported engine operations in new ways.
+- In-game artwork allocation is 128 slots. Item IDs and artwork reservations have separate limits. Never delete ledgers or artwork to bypass capacity.
 - Profiles restore on Continue. Artwork and reservations belong to the installed mod directory. Preserve it during updates and when switching save slots.
 - Prompts and structured generation context go to Nebius. ComfyUI receives visual prompts when selected. Credentials stay in local `.env`; never include it in bug reports.
 - Diagnostic logs may contain prompts, profiles, and server errors. Review/redact before sharing. Doctor checks key presence without a paid model call.

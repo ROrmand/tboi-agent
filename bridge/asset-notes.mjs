@@ -17,7 +17,7 @@ export function buildAssetNotes(itemId, assets = []) {
   assertValidItemId(itemId);
 
   const lines = [
-    "Use only existing mechanics. For each matching entity, get its sprite with entity:GetSprite().",
+    "Integrate these visuals into the requested behavior. For each matching entity, get its sprite with entity:GetSprite().",
     "Load once at spawn and play only on state entry. Let the engine advance animation.",
     "Clean up owned visuals and references on despawn or room exit.",
   ];

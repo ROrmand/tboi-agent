@@ -11,6 +11,8 @@ import { assertValidItemId, PACKAGE_FILES } from "./item-package.mjs";
 import { SUPPORTED_ART_BACKENDS } from "./workbench-art.mjs";
 import { buildEffectArt, normalizeArtNeeds } from "./effect-art.mjs";
 import { buildAssetNotes } from "./asset-notes.mjs";
+import { engineBrief } from "./engine-surface.mjs";
+import { assertItemEffect } from "./item-effect.mjs";
 
 const EFFECTS = new Set(["custom", "arched_shot", "wall_spark", "planted_pulse", "stat_up", "damage_pulse"]);
 
@@ -76,7 +78,7 @@ function chatProvider(itemId, intent, modelClient) {
 
 export async function buildChatPackage({
   packageDir, itemId, intent, message, modelClient, artBackend = "placeholder", onProgress,
-  engineNotes = "", checkComposition,
+  engineNotes = "", checkComposition = assertItemEffect,
 } = {}) {
   assertValidItemId(itemId);
   checkIntent(intent);
@@ -86,6 +88,10 @@ export async function buildChatPackage({
     throw new ItemAuthorError("INVALID_INPUT", "Invalid engine notes or composition checker.");
   }
   const assets = normalizeArtNeeds(intent);
+  if (custom) {
+    const composition = intent.composition;
+    engineNotes = [engineBrief({ ...composition, assets: composition.assets.length ? composition.assets : ["icon"] }), engineNotes].join("\n");
+  }
   if (!SUPPORTED_ART_BACKENDS.includes(artBackend)) {
     throw new ItemAuthorError("UNSUPPORTED_ART", "Unsupported image backend.");
   }
@@ -102,7 +108,8 @@ export async function buildChatPackage({
   const draftId = itemId;
   const revisionId = `rev-${randomInt(10 ** 13, 10 ** 14)}`;
   const { name, quality, itemType, hasCustomTears } = intent;
-  const refinement = JSON.stringify({ ...intent, itemId });
+  // The latest composition already summarizes earlier turns. Keep the full wish in the library.
+  const refinement = JSON.stringify({ ...intent, itemId, ...(custom && { wish: undefined }) });
   if (refinement.length > 4000 || message.length > 4000) {
     throw new ItemAuthorError("INVALID_INPUT", "Please shorten the item details to fit the authoring prompt.");
   }
@@ -127,12 +134,13 @@ export async function buildChatPackage({
           ? "Check usedId against collectibleId in MC_USE_ITEM. For pulses, assign Isaac.FindInRadius(origin, radius, EntityPartition.ENEMY) to a local, iterate with ipairs and call TakeDamage on vulnerable enemies. Use positive numeric literals for radius and damage."
           : "Check player:HasCollectible(collectibleId) inside each effect callback. Apply stat bonuses directly in MC_EVALUATE_CACHE under the corresponding CacheFlag check using numeric literals.",
         "Include spec.tags, callbacksNeeded, requiredApis as string arrays and testScenario with setup, action, expected strings.",
-        custom ? "Only use standard package spec fields." : "Use cacheFlags for passive stat changes. Only use standard package spec fields.",
-        hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR.` : "",
+        "Use spec.cacheFlags for passive cache changes, e.g. [\"flying\"] for CACHE_FLYING. Only use standard package spec fields.",
+        hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR and call sprite:Play("RegularTear6", true) on that same sprite.` : "",
         custom ? engineNotes : "",
       ].join(" "),
     },
     provider: chatProvider(itemId, intent, modelClient),
+    ...(custom && { maxOutputTokens: 4096 }),
     checkPackage: custom && checkComposition
       ? packageDir => checkComposition({ packageDir, intent })
       : undefined,
@@ -144,7 +152,10 @@ export async function buildChatPackage({
     onProgress,
   });
   if (!result.ok) {
-    throw new ItemAuthorError("VALIDATION_FAILED", "The generated item failed validation.", result.validationReport);
+    const issue = result.validationReport.errors.find(error => error.check === "composition");
+    throw new ItemAuthorError("VALIDATION_FAILED", issue
+      ? "I couldn't verify the generated behavior. " + issue.message
+      : "The generated item failed validation.", result.validationReport);
   }
   return { ...result, draftId, revisionId };
 }

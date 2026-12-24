@@ -131,7 +131,7 @@ function inspect(t, surface, events) {
       }
       if (builtins.has(api)) continue;
       if (call || /^[A-Z]/.test(base) || base === "math") {
-        check(call ? apis.has(api) : constants.has(api) || api === "math.pi",
+        check(call ? apis.has(api) : constants.has(api) || api === "math.pi" || (api === "Vector.Zero" && apis.has(api)),
           "unknown API " + api);
         matches = [api];
       } else {
@@ -151,9 +151,13 @@ function inspect(t, surface, events) {
     if (!fn) continue;
     for (const api of matches) fn.used.add(api);
     // Queries, constructors and sprite changes alone are not gameplay.
-    if ((call && matches.some((api) => !api.startsWith("Sprite:") &&
-        /[.:](?:Add|Apply|Fire|Take|Use|Give|Throw|Shoot|Charm|Kill|Explode|Bomb|Change|Set|Multiply|RemoveCollectible|Revive)/.test(api))) ||
-        (before === "." && after === "=" && matches.length && !matches[0].startsWith("Sprite."))) {
+    const spawn = matches.includes("Isaac.Spawn") && t[i + 2] === "EntityType" &&
+      /^ENTITY_(BOMB|PICKUP|FAMILIAR|LASER|KNIFE)$/.test(t[i + 4]);
+    if (spawn || (call && matches.some((api) => !api.startsWith("Sprite:") &&
+        !["Entity:SetColor", "RNG:SetSeed"].includes(api) &&
+        /[.:](?:Add|Apply|Fire|Take|Use|Give|Throw|Shoot|Charm|Kill|Explode|Bomb|Change|Set|Multiply|Remove|Revive|Deflect|Morph|Die|Open|Close|Clear|Follow|Evaluate|CheckFamiliar)/.test(api))) ||
+        (before === "." && after === "=" && !/^(Color|TearColor|Visible|SpriteScale|SpriteOffset)$/.test(word) &&
+          matches.some(api => !api.startsWith("Sprite.")))) {
       fn.action = true;
     }
   }

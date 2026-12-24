@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildChatPackage } from "./item-build.mjs";
+import { assertItemEffect } from "./item-effect.mjs";
 import { createAuthorProvider } from "./item-author.mjs";
 import { readItemPackage } from "./item-package.mjs";
 
@@ -158,6 +159,7 @@ return Item`;
   assert.equal(result.lua, lua);
   assert.equal(stages.filter(stage => stage === "Generating item icon").length, 1);
   assert.equal(stages.filter(stage => stage === "Packing placed_object frames").length, 1);
+  await assertItemEffect(options);
 });
 
 test("blocked and incomplete custom intents stop before authoring", async (t) => {
