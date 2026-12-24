@@ -29,11 +29,17 @@ async function entries(dir) {
 
 function chat(messages) {
   if (!Array.isArray(messages)) throw new Error("Invalid messages");
-  return messages.map(({ role, content }) => {
+  return messages.map(({ role, content, references }) => {
     if (!["user", "assistant"].includes(role) || typeof content !== "string") {
       throw new Error("Invalid chat message");
     }
-    return { role, content };
+    if (references === undefined) return { role, content };
+    if (role !== "user" || !Array.isArray(references) || references.length > 4 ||
+        references.some(url => typeof url !== "string" || url.length > 262144 ||
+          !/^data:image\/webp;base64,[a-zA-Z0-9+/]+={0,2}$/.test(url))) {
+      throw new Error("Invalid picture preview");
+    }
+    return { role, content, references };
   });
 }
 

@@ -680,7 +680,9 @@ export function createHttpModelComplete(options = {}) {
         DEFAULT_NEBIUS_BASE_URL,
     ).replace(/\/$/, "");
 
+    const hasPictures = request.kind === "intent" && request.images?.length;
     const model = String(
+      (hasPictures && env.WORKBENCH_VISION_MODEL) ||
       options.model ||
         env.WORKBENCH_AUTHOR_MODEL ||
         env.NEBIUS_TEXT_MODEL ||
@@ -688,6 +690,7 @@ export function createHttpModelComplete(options = {}) {
         DEFAULT_AUTHOR_MODEL,
     ).trim();
 
+    const useVision = hasPictures && (env.WORKBENCH_VISION_MODEL || /vision|multimodal|[-_]vl\b|gpt-4o|gpt-4\.1|gpt-5/i.test(model));
     const fetchFn = options.fetchImpl || globalThis.fetch;
     if (typeof fetchFn !== "function") {
       throw new ItemAuthorError(
@@ -727,7 +730,10 @@ export function createHttpModelComplete(options = {}) {
             },
             {
               role: "user",
-              content: String(request?.prompt || ""),
+              content: useVision ? [
+                { type: "text", text: request.prompt },
+                ...request.images.map(url => ({ type: "image_url", image_url: { url } })),
+              ] : String(request?.prompt || ""),
             },
           ],
         }),
@@ -749,7 +755,7 @@ export function createHttpModelComplete(options = {}) {
       } catch {
         bodyText = "";
       }
-      const detail = bodyText ? `: ${bodyText.slice(0, 200)}` : "";
+      const detail = bodyText && !hasPictures ? `: ${bodyText.slice(0, 200)}` : "";
       throw new ItemAuthorError(
         "MODEL_HTTP_ERROR",
         sanitizeAuthorErrorMessage(

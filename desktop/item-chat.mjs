@@ -5,6 +5,7 @@ import path from "node:path";
 import { slugifyItemId } from "../bridge/item-author.mjs";
 import { ITEM_ID_PATTERN } from "../bridge/item-package.mjs";
 import { validateItemPackage } from "../bridge/item-validate.mjs";
+import { prepareReferences } from "../bridge/item-references.mjs";
 
 function checkId(itemId) {
   if (typeof itemId !== "string" || !ITEM_ID_PATTERN.test(itemId)) {
@@ -60,6 +61,7 @@ export function createItemChat({
     if (id != null) checkId(id);
     return change(async (targetModDir) => {
       const current = id == null ? null : await open(id);
+      const pictures = await prepareReferences(input.references);
       onProgress("Reading your idea…");
       let previous = current?.intent ?? null;
       if (typeof previous === "string") {
@@ -67,7 +69,7 @@ export function createItemChat({
         const original = await infer({ message: current.name });
         previous = { ...original, name: current.name, gameplaySummary: previous || current.description };
       }
-      const intent = await infer({ message, previous, modelClient });
+      const intent = await infer({ message, previous, modelClient, pictures });
       if (intent.effect === "unsupported") {
         throw new Error("I can't build that effect yet. Try a different mechanic.");
       }
@@ -96,7 +98,8 @@ export function createItemChat({
         if (!installed && current) throw new Error(guidance || "The update could not be installed.");
         const messages = [
           ...(current?.messages ?? []),
-          { role: "user", content: message },
+          { role: "user", content: message,
+            ...(pictures.length && { references: pictures.map(picture => picture.thumbnail) }) },
           { role: "assistant", content: [intent.gameplaySummary, guidance].filter(Boolean).join("\n\n") },
         ];
         return await library.put({ itemId, packageDir, intent, messages, installed });

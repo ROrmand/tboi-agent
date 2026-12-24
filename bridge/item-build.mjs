@@ -108,7 +108,7 @@ export async function buildChatPackage({
       ].join(" "),
     },
     provider: chatProvider(itemId, intent, modelClient),
-    artOptions: { prompt: `${intent.artNeeds.join(", ")}. ${intent.gameplaySummary} ${message}` },
+    artOptions: { prompt: [intent.artDirection, `${intent.artNeeds.join(", ")}. ${intent.gameplaySummary} ${message}`].filter(Boolean).join(" ") },
     artBackend,
     onProgress,
   });

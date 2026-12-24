@@ -8,6 +8,14 @@ Open the launcher to a paper item library and a conversation. Use hand-inked bor
 
 Send is the primary action. A wish supplies the idea. The application infers type, quality, charges, effects and required artwork. Show short progress in the thread, then an item card describing the effect, quality and how to try it. A follow-up updates the same item even if the name changes. Keep the conversation and one current package. Hide developer inspection, diagnostics and manual actions under Advanced.
 
+### Reference pictures
+
+Attach, drop or paste up to four still PNG, JPEG or WebP pictures alongside a written request. Each picture can be up to 5 MiB and 25 megapixels. Describe the effect in words and say which details to borrow from the pictures.
+
+On Send, the app removes metadata and resizes each picture to fit within 1024 pixels. A vision model receives the resized pictures. Text-only models receive a small grid of colors and a palette, which can lose fine details. Set `WORKBENCH_VISION_MODEL` to a compatible model ID on the configured authoring endpoint to select a vision model for picture requests. The icon and tear generators use the resulting art description. Placeholder art remains a stand-in.
+
+The library keeps thumbnails and the inferred art direction. Follow-ups reuse the description. Attach the picture again to have the model inspect it again.
+
 ## Implementation and acceptance
 
 | Milestone | Acceptance |

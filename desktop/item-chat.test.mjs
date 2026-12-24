@@ -3,6 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import sharp from "sharp";
 import { createItemLibrary } from "../bridge/item-library.mjs";
 import { createAuthorProvider } from "../bridge/item-author.mjs";
 import { buildChatPackage } from "../bridge/item-build.mjs";
@@ -84,7 +85,10 @@ test("Send installs into an isolated mod, survives library restart and removes t
     build: buildChatPackage,
     checkEffect: assertItemEffect,
   });
-  const item = await chat.send({ message: "Damage up" });
+  const png = await sharp({ create: { width: 32, height: 32, channels: 3, background: "blue" } }).png().toBuffer();
+  const item = await chat.send({ message: "Damage up", references: ["data:image/png;base64," + png.toString("base64")] });
+  assert.match(item.messages[0].references[0], /^data:image\/webp;base64,/);
+  assert.match(item.intent.artDirection, /Reference colors/);
   assert.ok(item.installed, item.messages.at(-1).content);
   assert.match(await readFile(xml, "utf8"), /Big Hit/);
   await access(path.join(item.packageDir, "item.lua"));
@@ -131,6 +135,7 @@ test("reject unsafe requests and overlapping mutations before generation", async
     assert.deepEqual(calls, []);
   }
   const { chat } = fixture();
+  await assert.rejects(chat.send({ message: "Hit", references: ["file:///bad.png"] }), /picture/);
   await assert.rejects(chat.send({ message: " " }), /idea/);
   await assert.rejects(chat.send({ message: "Hit", itemId: "../" }), /Invalid/);
   const first = chat.send({ message: "Hit" });
