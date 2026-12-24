@@ -249,6 +249,20 @@ async function runSmokeTest(win) {
         const api = window.workbenchApi;
         const items = await api.listItems();
         document.querySelector("#example").click();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 32;
+        canvas.getContext("2d").fillRect(0, 0, 32, 32);
+        const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([png], "reference.png", { type: "image/png" }));
+        document.querySelector("#message").dispatchEvent(new ClipboardEvent("paste", {
+          clipboardData, bubbles: true, cancelable: true,
+        }));
+        const deadline = Date.now() + 2000;
+        const preview = () => document.querySelector("footer img");
+        while (!preview() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+        await preview()?.decode();
+        const reference = Boolean(preview()?.naturalWidth);
         const enabled = !document.querySelector("#send").disabled;
         document.querySelector("#advanced").click();
         const advanced = document.querySelector("#drawer").open;
@@ -256,7 +270,7 @@ async function runSmokeTest(win) {
         const buttons = Array.from(document.querySelectorAll("button"));
         return {
           library: Array.isArray(items) && document.querySelector("#count").textContent === String(items.length),
-          advanced, enabled,
+          advanced, enabled, reference,
           composer: Boolean(document.querySelector("textarea")),
           send: buttons.some(b => /send/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
           newItem: buttons.some(b => /new item/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
