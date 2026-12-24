@@ -98,7 +98,10 @@ export async function buildChatPackage({
       refinement,
       notes: [
         "Implement the complete inferred effect and player specifics in Lua. Never substitute generic bonuses.",
-        `Return a Lua module with id="${itemId}" and register(mod, collectibleId) registering the callbacks.`,
+        `Define local Item with id="${itemId}". Define function Item.register(mod, collectibleId) with inline mod:AddCallback(ModCallbacks.MC_..., function(...) ... end) handlers. End with return Item.`,
+        itemType === "active"
+          ? "Check usedId against collectibleId in MC_USE_ITEM. For pulses, assign Isaac.FindInRadius(origin, radius, EntityPartition.ENEMY) to a local, iterate with ipairs and call TakeDamage on vulnerable enemies. Use positive numeric literals for radius and damage."
+          : "Check player:HasCollectible(collectibleId) inside each effect callback. Apply stat bonuses directly in MC_EVALUATE_CACHE under the corresponding CacheFlag check using numeric literals.",
         "Include spec.tags, callbacksNeeded, requiredApis as string arrays and testScenario with setup, action, expected strings.",
         "Use cacheFlags for passive stat changes. Only use standard package spec fields.",
         hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR.` : "",
