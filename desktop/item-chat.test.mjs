@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
+import { readItemPackage, writeItemPackage } from "../bridge/item-package.mjs";
 import { createItemLibrary } from "../bridge/item-library.mjs";
 import { createAuthorProvider } from "../bridge/item-author.mjs";
 import { buildChatPackage } from "../bridge/item-build.mjs";
@@ -100,21 +101,82 @@ test("Send installs into an isolated mod, survives library restart and removes t
   assert.doesNotMatch(await readFile(xml, "utf8"), /Big Hit/);
 });
 
-test("Alchemist with two references explains unsupported potion mechanics before authoring", async () => {
-  const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: "red" } }).png().toBuffer();
-  const references = Array(2).fill("data:image/png;base64," + png.toString("base64"));
-  const message = "Create The Alchemist who throws potions around the room. Bad effects only affect mobs and good effects only the player.";
-  for (const reply of [{ effect: "unsupported" }, { itemType: "familiar", effect: "potion_throw" }]) {
-    const { chat, calls } = fixture({
-      infer: inferItemIntent,
-      modelClient(request) {
-        assert.equal(request.images.length, 2);
-        return reply;
-      },
-    });
-    await assert.rejects(chat.send({ message, references }), /thrown potions.*enemies and players/);
+const custom = {
+  name: "Ember Charm", description: "Warmth beneath the ribs", itemType: "passive",
+  quality: 2, charges: 0, artNeeds: ["icon"], hasCustomTears: false,
+  effect: "custom", fidelity: "exact", wish: "Burn enemies on contact",
+  delivered: "Touching an enemy sets it on fire.", gap: "",
+  gameplaySummary: "Original summary",
+  composition: {
+    triggers: ["contact"], callbacks: ["MC_PRE_PLAYER_COLLISION"],
+    apis: ["Entity:AddBurn"], actions: ["burn"], assets: [],
+  },
+};
+
+test("exact custom edits recover imported context and describe only delivered behavior", async () => {
+  const progress = [];
+  const modelClient = () => assert.fail("unexpected model call");
+  const { chat, entries, calls } = fixture({
+    modelClient,
+    infer(request) {
+      if (!request.previous) {
+        assert.equal(request.message, "Old Charm");
+        assert.equal(request.modelClient, undefined);
+        return { effect: "stat_up" };
+      }
+      assert.equal(request.modelClient, modelClient);
+      assert.deepEqual(request.previous, { effect: "stat_up", name: "Old Charm", gameplaySummary: "More damage" });
+      return custom;
+    },
+  });
+  entries.set("old_charm", { name: "Old Charm", intent: "More damage", messages: [] });
+  const item = await chat.send({ itemId: "old_charm", message: custom.wish }, step => progress.push(step));
+  assert.equal(item.itemId, "old_charm");
+  assert.equal(item.messages.at(-1).content, custom.delivered + "\n\nRestart Isaac.");
+  assert.ok(!progress.some(step => step.includes("approximation")));
+  assert.deepEqual(calls, ["migrate", "build", "check", "install", "save"]);
+});
+
+test("lookalike persists composition and one gap across restart and a blocked update", async (t) => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "chat-lookalike-"));
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const sample = await readItemPackage(path.resolve(import.meta.dirname, "../content-contract/samples/ember-charm"));
+  const gap = "The fire lasts two seconds.";
+  const intent = { ...custom, fidelity: "lookalike", wish: "Burn enemies forever", gap, gameplaySummary: gap };
+  const progress = [];
+  const { chat } = fixture({
+    rootDir, library: createItemLibrary({ rootDir }),
+    infer: () => intent,
+    async build({ packageDir, intent: received }) {
+      assert.deepEqual(received, intent);
+      assert.ok(progress.some(step => step.includes("approximation")));
+      await writeItemPackage(packageDir, {
+        spec: sample.spec, xml: sample.xml, lua: sample.lua, iconBuffer: await readFile(sample.iconPath),
+      });
+    },
+  });
+  const references = Array(2).fill("data:image/png;base64," + (await readFile(sample.iconPath)).toString("base64"));
+  const item = await chat.send({ message: intent.wish, references }, step => progress.push(step));
+  assert.equal(item.messages[0].references.length, 2);
+  assert.equal(item.messages.at(-1).content, custom.delivered + "\n\nWhat differs: " + gap + "\n\nRestart Isaac.");
+  const reopened = fixture({
+    library: createItemLibrary({ rootDir }),
+    infer({ previous, message }) {
+      assert.deepEqual(previous, intent);
+      return { effect: "custom", fidelity: "blocked", wish: message, reason: "Cannot persist fire across runs." };
+    },
+  });
+  await assert.rejects(reopened.chat.send({ itemId: item.itemId, message: "Keep fire between runs" }),
+    /Cannot persist fire across runs.*draft is still here/);
+  assert.deepEqual(reopened.calls, []);
+  assert.deepEqual(await reopened.chat.open(item.itemId), item);
+});
+
+test("legacy unsupported and incomplete custom responses stop before authoring", async () => {
+  for (const reply of [{ effect: "unsupported" }, { ...custom, fidelity: "lookalike" }]) {
+    const { chat, calls } = fixture({ infer: () => reply });
+    await assert.rejects(chat.send({ message: "Throw potions" }), /draft is still here/);
     assert.deepEqual(calls, ["migrate"]);
-    assert.deepEqual(await chat.list(), []);
   }
 });
 

@@ -13,14 +13,20 @@ function checkId(itemId) {
   }
 }
 
-function unsupportedEffect(message, malformed = false) {
-  if (/\bpotions?\b/i.test(message) && /\b(?:throw\w*|toss\w*|lob\w*|splash\w*)\b/i.test(message)) {
-    return new Error("I can't build thrown potions with separate effects for enemies and players yet. Your draft is still here.");
+function malformedIntent() {
+  return new Error("I couldn't read the generated item details. Your draft is still here. Try sending it again.");
+}
+
+function describeEffect(intent, onProgress) {
+  if (intent.effect === "unsupported" || intent.fidelity === "blocked") {
+    throw new Error((intent.reason || "I can't build that mechanic yet.") + " Your draft is still here.");
   }
-  if (malformed) {
-    return new Error("I couldn't read the generated item details. Your draft is still here. Try sending it again.");
-  }
-  return new Error("I can't build that mechanic yet. I can build stat boosts or a damage pulse on use. Your draft is still here.");
+  if (intent.effect !== "custom") return intent.gameplaySummary;
+  if (!intent.delivered?.trim()) throw malformedIntent();
+  if (intent.fidelity === "exact") return intent.delivered;
+  if (intent.fidelity !== "lookalike" || !intent.gap?.trim()) throw malformedIntent();
+  onProgress("Building an approximation of the requested behavior");
+  return [intent.delivered, "What differs: " + intent.gap].join("\n\n");
 }
 
 export function createItemChat({
@@ -91,9 +97,9 @@ export function createItemChat({
         intent = await infer({ message, previous, modelClient, pictures });
       } catch (error) {
         if (error.code !== "INVALID_ITEM_INTENT" && error.code !== "MODEL_INVALID_JSON") throw error;
-        throw unsupportedEffect(message, true);
+        throw malformedIntent();
       }
-      if (intent.effect === "unsupported") throw unsupportedEffect(message);
+      const behavior = describeEffect(intent, onProgress);
       const slug = slugifyItemId(intent.name, message, intent.itemType);
       let itemId = id ?? slug;
       if (!current && await library.get(itemId)) {
@@ -124,7 +130,7 @@ export function createItemChat({
           ...(current?.messages ?? []),
           { role: "user", content: message,
             ...(pictures.length && { references: pictures.map(picture => picture.thumbnail) }) },
-          { role: "assistant", content: [intent.gameplaySummary, guidance].filter(Boolean).join("\n\n") },
+          { role: "assistant", content: [behavior, guidance].filter(Boolean).join("\n\n") },
         ];
         onProgress(installed ? "Saving the installed item to the library" : "Installation blocked · saving the local package");
         return await library.put({ itemId, packageDir, intent, messages, installed });
