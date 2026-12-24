@@ -12,11 +12,25 @@ import { SUPPORTED_ART_BACKENDS } from "./workbench-art.mjs";
 import { buildEffectArt, normalizeArtNeeds } from "./effect-art.mjs";
 import { buildAssetNotes } from "./asset-notes.mjs";
 
-const EFFECTS = new Set(["arched_shot", "wall_spark", "planted_pulse", "stat_up", "damage_pulse"]);
+const EFFECTS = new Set(["custom", "arched_shot", "wall_spark", "planted_pulse", "stat_up", "damage_pulse"]);
+
+function hasText(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
 
 function checkIntent(intent) {
-  if (!EFFECTS.has(intent?.effect)) {
+  if (!EFFECTS.has(intent?.effect) || intent.fidelity === "blocked") {
     throw new ItemAuthorError("UNSUPPORTED_EFFECT", "This item mechanic is not supported yet.");
+  }
+  if (intent.effect === "custom") {
+    const { fidelity, wish, delivered, gap, composition } = intent;
+    if (!["exact", "lookalike"].includes(fidelity) || !hasText(wish) || !hasText(delivered) ||
+        (fidelity === "lookalike" && !hasText(gap)) ||
+        ["triggers", "callbacks", "apis", "actions", "assets"].some(
+          key => !Array.isArray(composition?.[key]) || !composition[key].every(hasText),
+        )) {
+      throw new ItemAuthorError("INVALID_INPUT", "Incomplete or invalid custom item composition.");
+    }
   }
   if (typeof intent.hasCustomTears !== "boolean" ||
       !["active", "passive"].includes(intent.itemType) ||
@@ -34,6 +48,7 @@ function checkIntent(intent) {
 function chatProvider(itemId, intent, modelClient) {
   const model = createAuthorProvider({
     mode: "model", modelClient, maxInputChars: 16000, includeRepairInput: true,
+    preserveNotes: intent.effect === "custom",
   });
   const generate = async (method, request) => {
     const { spec, lua } = await model[method](request);
@@ -61,9 +76,15 @@ function chatProvider(itemId, intent, modelClient) {
 
 export async function buildChatPackage({
   packageDir, itemId, intent, message, modelClient, artBackend = "placeholder", onProgress,
+  engineNotes = "", checkComposition,
 } = {}) {
   assertValidItemId(itemId);
   checkIntent(intent);
+  const custom = intent.effect === "custom";
+  if (typeof engineNotes !== "string" ||
+      (checkComposition !== undefined && typeof checkComposition !== "function")) {
+    throw new ItemAuthorError("INVALID_INPUT", "Invalid engine notes or composition checker.");
+  }
   const assets = normalizeArtNeeds(intent);
   if (!SUPPORTED_ART_BACKENDS.includes(artBackend)) {
     throw new ItemAuthorError("UNSUPPORTED_ART", "Unsupported image backend.");
@@ -95,18 +116,26 @@ export async function buildChatPackage({
       prompt: message,
       refinement,
       notes: [
-        "Implement the complete inferred effect and player specifics in Lua. Never substitute generic bonuses.",
+        custom
+          ? "Inventively implement the delivered mechanic in Lua using the composition and engine notes. Respect the stated gap. Never substitute another effect. Bound entity counts and timers, and clean up owned entities and state on expiry and room changes. Use all requested assets with only the supplied paths."
+          : "Implement the complete inferred effect and player specifics in Lua. Never substitute generic bonuses.",
         buildAssetNotes(itemId, assets),
         `Define local Item with id="${itemId}". Define function Item.register(mod, collectibleId) with inline mod:AddCallback(ModCallbacks.MC_..., function(...) ... end) handlers. End with return Item.`,
-        itemType === "active"
+        custom
+          ? (itemType === "active" ? "Guard MC_USE_ITEM with usedId == collectibleId." : "Guard passive effects with player:HasCollectible(collectibleId).")
+          : itemType === "active"
           ? "Check usedId against collectibleId in MC_USE_ITEM. For pulses, assign Isaac.FindInRadius(origin, radius, EntityPartition.ENEMY) to a local, iterate with ipairs and call TakeDamage on vulnerable enemies. Use positive numeric literals for radius and damage."
           : "Check player:HasCollectible(collectibleId) inside each effect callback. Apply stat bonuses directly in MC_EVALUATE_CACHE under the corresponding CacheFlag check using numeric literals.",
         "Include spec.tags, callbacksNeeded, requiredApis as string arrays and testScenario with setup, action, expected strings.",
-        "Use cacheFlags for passive stat changes. Only use standard package spec fields.",
+        custom ? "Only use standard package spec fields." : "Use cacheFlags for passive stat changes. Only use standard package spec fields.",
         hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR.` : "",
+        custom ? engineNotes : "",
       ].join(" "),
     },
     provider: chatProvider(itemId, intent, modelClient),
+    checkPackage: custom && checkComposition
+      ? packageDir => checkComposition({ packageDir, intent })
+      : undefined,
     generateEffects: assets.length ? () => buildEffectArt({
       assets, backend: artBackend, seed: `${draftId}:${revisionId}`, onProgress,
     }) : undefined,

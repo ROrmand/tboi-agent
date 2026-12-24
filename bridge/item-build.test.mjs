@@ -66,6 +66,112 @@ test("chat uses model authoring and keeps inferred controls and specifics throug
   assert.notEqual(next.revisionId, result.revisionId);
 });
 
+const potion = {
+  effect: "custom", fidelity: "exact", wish: "A potion that trades a key for two bombs.",
+  delivered: "Spend one key to gain two bombs.", gameplaySummary: "Trade a key for two bombs.",
+  name: "Locksmith's Potion", description: "Explosive exchange",
+  composition: {
+    triggers: ["use"], callbacks: ["MC_USE_ITEM"],
+    apis: ["EntityPlayer:GetNumKeys", "EntityPlayer:AddKeys", "EntityPlayer:AddBombs"],
+    actions: ["consume key", "give bombs"], assets: [],
+  },
+};
+
+test("custom potion keeps model Lua without imposing a pulse or stat bonus", async (t) => {
+  const options = await fixture(t, potion);
+  const draft = await options.modelClient();
+  draft.spec.requiredApis = potion.composition.apis;
+  draft.spec.tearAssets = { atlas: "../bad.png" };
+  draft.spec.effectAssets = [{ id: "fake", atlas: "../bad.png" }];
+  draft.lua = `local Item = { id = "echo" }
+function Item.register(mod, collectibleId)
+  mod:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, usedId, rng, player)
+    if usedId ~= collectibleId or player:GetNumKeys() < 1 then return false end
+    player:AddKeys(-1)
+    player:AddBombs(2)
+    return true
+  end, collectibleId)
+end
+return Item`;
+  const result = await buildChatPackage({
+    ...options, message: potion.wish,
+    modelClient(request) {
+      assert.ok(request.prompt.includes(potion.delivered));
+      assert.doesNotMatch(request.prompt, /FindInRadius|MC_EVALUATE_CACHE/);
+      return draft;
+    },
+  });
+  assert.equal(result.lua, draft.lua);
+  assert.deepEqual(result.spec.requiredApis, potion.composition.apis);
+  assert.equal(result.spec.tearAssets, undefined);
+  assert.equal(result.spec.effectAssets, undefined);
+});
+
+test("planted charge shares the repair budget and packed art across validation and composition errors", async (t) => {
+  const options = await fixture(t, {
+    ...potion, fidelity: "lookalike", wish: "Plant a remote charge.",
+    delivered: "Plant a timed bomb.", gap: "Timer replaces the remote trigger.",
+    name: "Charge", description: "Light the fuse", gameplaySummary: "Drop a timed bomb.",
+    artNeeds: ["icon", "placed_object"],
+    composition: { ...potion.composition, apis: ["Isaac.Spawn"], actions: ["plant bomb"], assets: ["placed_object"] },
+  });
+  const draft = await options.modelClient();
+  draft.spec.requiredApis = ["Isaac.Spawn"];
+  draft.spec.effectAssets = [{ id: "placed_object", atlas: "../fake.png" }];
+  const lua = `local Item = { id = "echo" }
+function Item.register(mod, collectibleId)
+  mod:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, usedId, rng, player)
+    if usedId ~= collectibleId then return end
+    local bomb = Isaac.Spawn(EntityType.ENTITY_BOMB, 0, 0, player.Position, Vector.Zero, player)
+    local sprite = bomb:GetSprite()
+    sprite:Load("gfx/effects/custom/echo/placed_object.anm2", true)
+    sprite:Play("Idle", true)
+    return true
+  end, collectibleId)
+end
+return Item`;
+  const stages = [];
+  let checks = 0;
+  const result = await buildChatPackage({
+    ...options, message: options.intent.wish, engineNotes: "Guidance ".repeat(550) + "End of engine notes",
+    onProgress: stage => stages.push(stage),
+    modelClient(request) {
+      assert.ok(request.prompt.includes("End of engine notes"));
+      assert.ok(request.prompt.includes("gfx/effects/custom/echo/placed_object.anm2"));
+      assert.ok(request.prompt.includes(options.intent.gap));
+      if (request.kind === "draft") return { ...draft, lua: "function broken(" };
+      if (request.attempt === 1) return { ...draft, lua: lua.replace('sprite:Play("Idle", true)', "") };
+      assert.match(request.truncatedErrors, /Play Idle on placement/);
+      return { ...draft, lua };
+    },
+    async checkComposition({ packageDir, intent }) {
+      checks++;
+      assert.equal(packageDir, options.packageDir);
+      assert.deepEqual(intent, options.intent);
+      const packed = await readItemPackage(packageDir);
+      assert.equal(packed.spec.effectAssets[0].atlas, "effects/placed_object.png");
+      if (!packed.lua.includes('sprite:Play("Idle"')) throw new Error("Play Idle on placement");
+    },
+  });
+  assert.equal(checks, 2);
+  assert.equal(result.authoring.attempts, 3);
+  assert.equal(result.lua, lua);
+  assert.equal(stages.filter(stage => stage === "Generating item icon").length, 1);
+  assert.equal(stages.filter(stage => stage === "Packing placed_object frames").length, 1);
+});
+
+test("blocked and incomplete custom intents stop before authoring", async (t) => {
+  const options = await fixture(t, potion);
+  for (const change of [
+    { fidelity: "blocked" }, { fidelity: "lookalike", gap: " " }, { delivered: "" },
+    { composition: { ...potion.composition, actions: [42] } }, { composition: {} },
+  ]) {
+    await assert.rejects(buildChatPackage({
+      ...options, intent: { ...options.intent, ...change }, modelClient: () => assert.fail(),
+    }), { code: change.fidelity === "blocked" ? "UNSUPPORTED_EFFECT" : "INVALID_INPUT" });
+  }
+});
+
 test("custom tears use the packaged atlas and animation", async (t) => {
   const options = await fixture(t, {
     itemType: "passive", effect: "stat_up", gameplaySummary: "Damage up.",

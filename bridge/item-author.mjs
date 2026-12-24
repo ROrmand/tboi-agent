@@ -448,17 +448,24 @@ function boundText(text, maxChars) {
   return str.slice(0, maxChars);
 }
 
-function buildBoundedModelInput(normalizedInput, maxInputChars = DEFAULT_MAX_INPUT_CHARS) {
+function buildBoundedModelInput(normalizedInput, maxInputChars, preserveNotes) {
   const perFieldLimit = Math.max(200, Math.floor(maxInputChars / 4));
-  return {
+  const input = {
     title: boundText(normalizedInput.title, Math.min(200, perFieldLimit)),
     prompt: boundText(normalizedInput.prompt, perFieldLimit),
     refinement: boundText(normalizedInput.refinement, perFieldLimit),
-    notes: boundText(normalizedInput.notes, perFieldLimit),
+    notes: preserveNotes ? normalizedInput.notes : boundText(normalizedInput.notes, perFieldLimit),
     quality: normalizedInput.quality,
     itemType: normalizedInput.itemType,
     hasCustomTears: normalizedInput.hasCustomTears,
   };
+  if (!preserveNotes) return input;
+  // Put engine guidance and the delivered mechanic ahead of long chat text.
+  const { notes, refinement } = input;
+  if (JSON.stringify({ notes, refinement }).length + DEFAULT_MAX_ERROR_CHARS + 500 > maxInputChars) {
+    throw new ItemAuthorError("INVALID_INPUT", "Authoring notes and intent exceed the prompt budget.");
+  }
+  return { notes, refinement, ...input };
 }
 
 function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_CHARS) {
@@ -818,7 +825,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
     mode: "model",
     async draft({ input, maxOutputTokens = defaultMaxOutputTokens }) {
       const trusted = normalizeTrustedInput(input);
-      const boundedInput = buildBoundedModelInput(trusted, maxInputChars);
+      const boundedInput = buildBoundedModelInput(trusted, maxInputChars, options.preserveNotes);
       const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, 4096);
       const request = {
         kind: "draft",
@@ -838,7 +845,7 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
       maxOutputTokens = defaultMaxOutputTokens,
     }) {
       const trusted = normalizeTrustedInput(input);
-      const boundedInput = buildBoundedModelInput(trusted, maxInputChars);
+      const boundedInput = buildBoundedModelInput(trusted, maxInputChars, options.preserveNotes);
       const boundedTokens = clampBudget(maxOutputTokens, defaultMaxOutputTokens, 128, 4096);
       const cleanPrevious = {
         spec: previousDraft?.spec ?? null,
@@ -946,7 +953,7 @@ async function writeRawFallbackPackage(resolvedDir, { spec, xml, lua, iconBuffer
 async function writeAndValidatePackage(
   targetPackageDir,
   { spec, xml, lua, iconBuffer, extraFiles },
-  { maxErrorChars = DEFAULT_MAX_ERROR_CHARS } = {},
+  { maxErrorChars = DEFAULT_MAX_ERROR_CHARS, checkPackage } = {},
 ) {
   let manifest = null;
   let writeError = null;
@@ -978,6 +985,20 @@ async function writeAndValidatePackage(
   const validationReport = await validateItemPackage(targetPackageDir, {
     truncate: { maxChars: maxErrorChars },
   });
+
+  if (!writeError && validationReport.valid && checkPackage) {
+    try {
+      await checkPackage(targetPackageDir);
+    } catch (error) {
+      validationReport.valid = false;
+      validationReport.errors.push({
+        check: "composition",
+        code: "COMPOSITION_FAILED",
+        message: boundText(sanitizeAuthorErrorMessage(error?.message ?? error), maxErrorChars),
+      });
+      validationReport.truncatedSummary = formatTruncatedErrors(validationReport, { maxChars: maxErrorChars });
+    }
+  }
 
   if (writeError && validationReport.valid) {
     validationReport.valid = false;
@@ -1035,6 +1056,7 @@ export async function authorItemPackage({
   maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   artOptions = {},
   generateEffects,
+  checkPackage,
   onProgress,
 } = {}) {
   const normalizedInput = normalizeTrustedInput(input);
@@ -1107,7 +1129,7 @@ export async function authorItemPackage({
       iconBuffer: art.icon.buffer,
       extraFiles: buildExtraFiles(currentDraft.spec),
     },
-    { maxErrorChars: safeMaxErrorChars },
+    { maxErrorChars: safeMaxErrorChars, checkPackage },
   );
 
   const repairHistory = [];
@@ -1154,7 +1176,7 @@ export async function authorItemPackage({
         iconBuffer: art.icon.buffer,
         extraFiles: buildExtraFiles(currentDraft.spec),
       },
-      { maxErrorChars: safeMaxErrorChars },
+      { maxErrorChars: safeMaxErrorChars, checkPackage },
     ));
 
     repairHistory.push({
