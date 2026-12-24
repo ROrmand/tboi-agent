@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -16,6 +16,7 @@ import {
 import {
   authorItemPackage,
   createAuthorProvider,
+  createHttpModelComplete,
   sanitizeAuthorErrorMessage,
   saveEditedItemPackage,
 } from "../bridge/item-author.mjs";
@@ -31,10 +32,17 @@ import {
   inspectIsaacLogScenario,
 } from "../bridge/log-scenarios.mjs";
 import {
+  configuredArtBackend,
   generateWorkbenchArt,
   sanitizeArtErrorMessage,
 } from "../bridge/workbench-art.mjs";
 import { createWorkbenchStore } from "../bridge/workbench-store.mjs";
+import { createItemLibrary } from "../bridge/item-library.mjs";
+import { inferItemIntent } from "../bridge/item-intent.mjs";
+import { buildChatPackage } from "../bridge/item-build.mjs";
+import { assertItemEffect } from "../bridge/item-effect.mjs";
+import { installChatItem, uninstallChatItem } from "../bridge/item-install.mjs";
+import { createItemChat } from "./item-chat.mjs";
 import { collectWorkbenchStatus } from "./status.mjs";
 
 const isSmokeTest = process.argv.includes("--smoke-test");
@@ -156,9 +164,8 @@ async function inspectItemPackage(packageDir, meta = {}) {
 }
 
 let smokeTempDir = null;
-let smokeFixtureLogPath = null;
 function createStoreForProcess() {
-  if (isSmokeTest && !process.env.WORKBENCH_DRAFTS_DIR) {
+  if (isSmokeTest) {
     smokeTempDir = mkdtempSync(path.join(os.tmpdir(), "tboi-workbench-smoke-"));
     return createWorkbenchStore({ baseDir: path.join(smokeTempDir, "drafts") });
   }
@@ -208,8 +215,8 @@ function createMainWindow() {
     minWidth: 1080,
     minHeight: 700,
     show: !isSmokeTest,
-    title: "Custom Item Workbench",
-    backgroundColor: "#0f1218",
+    title: "Item Library",
+    backgroundColor: "#161311",
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -226,627 +233,47 @@ function createMainWindow() {
   return win;
 }
 
-async function waitForWorkbenchReady(win) {
-  return win.webContents.executeJavaScript(`
-    (async () => {
-      const deadline = Date.now() + 8000;
-      while (Date.now() < deadline) {
-        const statusBar = document.querySelector("#status-bar");
-        const draftsPane = document.querySelector('[data-pane="drafts"]');
-        if (
-          statusBar && statusBar.dataset.statusLoaded === "true" &&
-          draftsPane && draftsPane.dataset.draftsLoaded === "true"
-        ) {
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      const statusBar = document.querySelector("#status-bar");
-      const draftsPane = document.querySelector('[data-pane="drafts"]');
-      return {
-        statusLoaded: statusBar ? statusBar.dataset.statusLoaded === "true" : false,
-        draftsLoaded: draftsPane ? draftsPane.dataset.draftsLoaded === "true" : false,
-      };
-    })();
-  `);
-}
-
 async function runSmokeTest(win) {
-  const consoleErrors = [];
-  let loadFailed = null;
-  let processGone = null;
-
+  const errors = [];
   win.webContents.on("console-message", (event) => {
-    if (isConsoleErrorLevel(event)) {
-      consoleErrors.push(getConsoleMessage(event));
-    }
+    if (isConsoleErrorLevel(event)) errors.push(getConsoleMessage(event));
   });
-
-  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription) => {
-    loadFailed = `did-fail-load (${errorCode}): ${errorDescription}`;
-  });
-
-  win.webContents.on("render-process-gone", (_event, details) => {
-    processGone = `render-process-gone: ${details.reason}`;
-  });
-
-  const timeoutHandle = setTimeout(() => {
-    console.error("Smoke test failed: timed out waiting for workbench renderer.");
-    cleanupSmokeTempDir();
+  const timeout = setTimeout(() => {
+    console.error("Launcher check timed out.");
     app.exit(1);
-  }, 25000);
-
+  }, 20000);
   try {
-    if (smokeTempDir) {
-      smokeFixtureLogPath = path.join(smokeTempDir, "fixture-log.txt");
-      const smokeStackFrames = Array.from(
-        { length: 24 },
-        (_, idx) =>
-          `\t...mods/live_sprite_swap_demo/custom_items/smoke_wall_breaker/item.lua:${42 + idx}: in function 'wallStep_${idx}'`,
-      );
-      const fixtureLogContent = [
-        "[INFO] - Binding of Isaac: Repentance+ v1.9.7.12.J273",
-        '[INFO] - [Lua] [NebiusBridge] state {"run":"smoke-run","save_slot":2,"repentogon_version":"v1.1.3"}',
-        '[INFO] - [Lua] [WORKBENCH_SCENARIO] {"itemId":"smoke_wall_breaker","revisionId":"rev-0003","event":"loaded","detail":"Loaded rev-0003"}',
-        '[INFO] - [Lua] [WORKBENCH_SCENARIO] {"itemId":"smoke_wall_breaker","revisionId":"rev-0003","event":"assert_pass","detail":"Wall break verified on Save File 3","saveSlot":3}',
-        '[INFO] - [Lua] [WORKBENCH_SCENARIO] {"itemId":"smoke_wall_breaker","revisionId":"rev-0004","event":"loaded","detail":"Loaded rev-0004 after edit"}',
-        '[INFO] - [Lua] Error in "MC_USE_ITEM" call: ...mods/live_sprite_swap_demo/custom_items/smoke_wall_breaker/item.lua:42: attempt to index a nil value (local \'room\')',
-        "stack traceback:",
-        ...smokeStackFrames,
-      ].join("\n");
-      await writeFile(smokeFixtureLogPath, fixtureLogContent, "utf8");
-    }
-
-    await new Promise((resolve, reject) => {
-      win.webContents.once("did-finish-load", resolve);
-      win.webContents.once("did-fail-load", (_event, errorCode, errorDescription) => {
-        reject(new Error(`did-fail-load (${errorCode}): ${errorDescription}`));
-      });
-      win.loadFile(indexHtmlPath).catch(reject);
-    });
-
-    const initialReady = await waitForWorkbenchReady(win);
-
-    const inspection = await win.webContents.executeJavaScript(`
+    await win.loadFile(indexHtmlPath);
+    const result = await win.webContents.executeJavaScript(`
       (async () => {
-        const root = document.querySelector("#workbench-root");
-        const statusBar = document.querySelector("#status-bar");
-        const actionsBar = document.querySelector("#actions-bar");
-        const panes = ["drafts", "editor", "preview"].map((name) => ({
-          name,
-          present: Boolean(document.querySelector(\`[data-pane="\${name}"]\`)),
-        }));
-        const badges = ["app", "bridge", "isaac", "sync", "reload"].map((name) => {
-          const el = document.querySelector(\`[data-status-badge="\${name}"]\`);
-          return {
-            name,
-            present: Boolean(el),
-            state: el ? el.dataset.state || "" : "",
-            text: el ? el.textContent.replace(/\\s+/g, " ").trim() : "",
-          };
-        });
-        const actions = Array.from(document.querySelectorAll("#actions-bar button")).map(
-          (button) => ({
-            label: button.textContent.trim(),
-            action: button.dataset.action || "",
-            disabled: button.disabled,
-          }),
-        );
-
-        const initialEmptyVisible = !document.querySelector("#drafts-empty").hidden;
-
-        const setField = (selector, value) => {
-          const el = document.querySelector(selector);
-          el.value = value;
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-        };
-
-        const waitFor = async (predicate, ms = 6000) => {
-          const deadline = Date.now() + ms;
-          while (Date.now() < deadline) {
-            if (predicate()) return true;
-            await new Promise((r) => setTimeout(r, 40));
-          }
-          return false;
-        };
-
-        // 1. Validate sample ember-charm first
-        document.querySelector('[data-action="validate"]').click();
-        const validationPassed = await waitFor(() => {
-          const badge = document.querySelector("#validation-overall-badge");
-          return Boolean(badge && badge.dataset.validationState === "pass");
-        });
-        const validationCheckCount = document.querySelectorAll("#validation-checks-list [data-check-id]").length;
-        const validationBadgeText = document.querySelector("#validation-overall-badge")?.textContent?.trim() || "";
-        const luaPreviewText = document.querySelector("#lua-code-box")?.value || "";
-        const iconPreviewImg = document.querySelector("#preview-icon-stage img");
-
-        // 2. Check read-only reload guidance
-        document.querySelector('[data-action="reload"]').click();
-        const reloadGuidanceLoaded = await waitFor(() => {
-          const cmd = document.querySelector("#reload-command-text");
-          return Boolean(cmd && cmd.textContent.trim().startsWith("luamod "));
-        });
-        const reloadCommandText = document.querySelector("#reload-command-text")?.textContent?.trim() || "";
-        const saveSafetyText = document.querySelector("#session-save-safety")?.textContent?.trim() || "";
-
-        // 3. Create draft rev-0001 and rev-0002
-        setField("#draft-title", "Smoke Wall Breaker");
-        setField("#draft-prompt", "Active item that cracks a destructible room wall.");
-        setField("#draft-refinement", "6 charges; fails safely on outer perimeter.");
-        setField("#draft-notes", "Smoke test rev 1");
-        document.querySelector('[data-quality="4"]').click();
-        document.querySelector('[data-item-type="active"]').click();
-        document.querySelector('[data-action="save-draft"]').click();
-
-        const rev1Saved = await waitFor(
-          () => document.querySelectorAll("#revisions-list [data-revision-id]").length === 1,
-        );
-
-        setField("#draft-notes", "Smoke test rev 2");
-        document.querySelector('[data-action="save-draft"]').click();
-
-        const rev2Saved = await waitFor(
-          () => document.querySelectorAll("#revisions-list [data-revision-id]").length === 2,
-        );
-
-        const rev1Btn = document.querySelector('#revisions-list [data-revision-id="rev-0001"]');
-        if (rev1Btn) rev1Btn.click();
-        const historicalShown = await waitFor(() => {
-          const banner = document.querySelector("#revision-banner");
-          return Boolean(banner && banner.dataset.revisionMode === "historical");
-        });
-        const rev1NotesRestored = document.querySelector("#draft-notes").value;
-
-        // 4. Placeholder art preview with custom tears
-        const customTearsCheckbox = document.querySelector("#draft-custom-tears");
-        const artBackendSelect = document.querySelector("#art-backend-select");
-        const defaultArtBackend = artBackendSelect ? artBackendSelect.value : "";
-        if (customTearsCheckbox) {
-          customTearsCheckbox.checked = true;
-          customTearsCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        const generateArtBtn = document.querySelector("#generate-art-btn");
-        if (generateArtBtn) generateArtBtn.click();
-        const artGenerated = await waitFor(() => {
-          const badge = document.querySelector("#art-status-badge");
-          const tearImg = document.querySelector("#preview-tear-stage img");
-          return Boolean(
-            badge &&
-            badge.dataset.artState === "ready" &&
-            tearImg &&
-            tearImg.src.startsWith("data:image/png;base64,"),
-          );
-        });
-        const generatedIconImg = document.querySelector("#preview-icon-stage img");
-        const generatedTearImg = document.querySelector("#preview-tear-stage img");
-        const artTearSummaryText = document.querySelector("#art-tear-summary")?.textContent?.trim() || "";
-
-        // 5. Milestone 7: Author item via offline template + placeholder (rev-0003)
-        const authorModeSelect = document.querySelector("#author-mode-select");
-        const defaultAuthorMode = authorModeSelect ? authorModeSelect.value : "";
-        document.querySelector('[data-action="generate"]').click();
-        const rev3Authored = await waitFor(() => {
-          const count = document.querySelectorAll("#revisions-list [data-revision-id]").length;
-          const badge = document.querySelector("#review-status-badge");
-          const valBadge = document.querySelector("#validation-overall-badge");
-          return (
-            count === 3 &&
-            badge?.dataset.reviewState === "unreviewed" &&
-            valBadge?.dataset.validationState === "pass"
-          );
-        }, 8000);
-        const rev3Lua = document.querySelector("#lua-code-box")?.value || "";
-        const rev3SpecText = document.querySelector("#spec-editor")?.value || "";
-
-        // 6. Edit Lua, verify review stays unchecked, then approve review and save edited revision (rev-0004)
-        const reviewBox = document.querySelector("#human-review-checkbox");
-        reviewBox.checked = true;
-        reviewBox.dispatchEvent(new Event("change", { bubbles: true }));
-        setField("#lua-code-box", rev3Lua + "\\n-- Human-reviewed smoke test edit\\n");
-        const reviewInvalidatedOnEdit = reviewBox.checked === false;
-
-        reviewBox.checked = true;
-        reviewBox.dispatchEvent(new Event("change", { bubbles: true }));
-        document.querySelector("#save-edits-btn").click();
-        const rev4SavedApproved = await waitFor(() => {
-          const count = document.querySelectorAll("#revisions-list [data-revision-id]").length;
-          const badge = document.querySelector("#review-status-badge");
-          const valBadge = document.querySelector("#validation-overall-badge");
-          return (
-            count === 4 &&
-            badge?.dataset.reviewState === "approved" &&
-            valBadge?.dataset.validationState === "pass"
-          );
-        }, 8000);
-
-        // 7. Milestone 9: Scan fixture log on rev-0004 (Lua runtime error), record fail on Save File 2
-        document.querySelector('[data-tab="logs"]').click();
-        const saveSlotOptions = Array.from(
-          document.querySelectorAll("#log-save-slot-select option"),
-        ).map((opt) => opt.value);
-
-        document.querySelector("#scan-log-scenario-btn").click();
-        const rev4LogScannedFail = await waitFor(() => {
-          const pill = document.querySelector("#log-parsed-status");
-          const errBox = document.querySelector("#log-truncated-error");
-          return Boolean(
-            pill?.dataset.scenarioStatus === "fail" &&
-            errBox &&
-            !errBox.hidden &&
-            errBox.textContent.includes("attempt to index a nil value"),
-          );
-        }, 6000);
-        const rev4LogBadgeText = document.querySelector("#log-revision-badge")?.textContent?.trim() || "";
-        const rev4GameVersion = document.querySelector("#log-game-version")?.textContent?.trim() || "";
-        const rev4RgonVersion = document.querySelector("#log-repentogon-version")?.textContent?.trim() || "";
-        const rev4TruncatedErrorText = document.querySelector("#log-truncated-error")?.textContent || "";
-
-        setField("#log-observed-result", "Smoke test rev-0004 reproduced nil room Lua error on Save File 2.");
-        document.querySelector("#record-scenario-btn").click();
-        const rev4FailRecorded = await waitFor(
-          () => document.querySelectorAll("#log-saved-results-list .log-saved-item").length === 1,
-        );
-
-        // Select historical rev-0003 and verify its unedited Lua + unreviewed badge are restored
-        // AND rev-0004's error does NOT appear on rev-0003; scan & record pass on Save File 3
-        const rev3Btn = document.querySelector('#revisions-list [data-revision-id="rev-0003"]');
-        if (rev3Btn) rev3Btn.click();
-        const rev3Restored = await waitFor(() => {
-          const badge = document.querySelector("#review-status-badge");
-          const luaNow = document.querySelector("#lua-code-box")?.value || "";
-          const logBadge = document.querySelector("#log-revision-badge")?.textContent || "";
-          const errBox = document.querySelector("#log-truncated-error");
-          return (
-            badge?.dataset.reviewState === "unreviewed" &&
-            !luaNow.includes("Human-reviewed smoke test edit") &&
-            logBadge.includes("rev-0003") &&
-            Boolean(errBox && errBox.hidden)
-          );
-        });
-
-        document.querySelector("#scan-log-scenario-btn").click();
-        const rev3LogScannedPass = await waitFor(() => {
-          const pill = document.querySelector("#log-parsed-status");
-          const errBox = document.querySelector("#log-truncated-error");
-          return Boolean(
-            pill?.dataset.scenarioStatus === "pass" &&
-            errBox &&
-            errBox.hidden,
-          );
-        }, 6000);
-
-        const slotSelect = document.querySelector("#log-save-slot-select");
-        if (slotSelect) {
-          slotSelect.value = "3";
-          slotSelect.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        setField("#log-observed-result", "Smoke test rev-0003 verified pass on Save File 3.");
-        document.querySelector("#record-scenario-btn").click();
-        const rev3PassRecorded = await waitFor(
-          () => document.querySelectorAll("#log-saved-results-list .log-saved-item").length === 1,
-        );
-
+        const api = window.workbenchApi;
+        const items = await api.listItems();
+        document.querySelector("#example").click();
+        const enabled = !document.querySelector("#send").disabled;
+        document.querySelector("#advanced").click();
+        const advanced = document.querySelector("#drawer").open;
+        document.querySelector("#close").click();
+        const buttons = Array.from(document.querySelectorAll("button"));
         return {
-          title: document.title,
-          hasRoot: Boolean(root),
-          hasStatusBar: Boolean(statusBar),
-          hasActionsBar: Boolean(actionsBar),
-          panes,
-          badges,
-          actions,
-          initialEmptyVisible,
-          rev1Saved,
-          rev2Saved,
-          historicalShown,
-          rev1NotesRestored,
-          validationPassed,
-          validationCheckCount,
-          validationBadgeText,
-          luaPreviewHasEmberCharm: luaPreviewText.includes("ember_charm"),
-          iconPreviewRendered: Boolean(iconPreviewImg && iconPreviewImg.src.startsWith("data:image/png;base64,")),
-          reloadGuidanceLoaded,
-          reloadCommandText,
-          saveSafetyText,
-          defaultArtBackend,
-          artGenerated,
-          generatedIconRendered: Boolean(generatedIconImg && generatedIconImg.src.startsWith("data:image/png;base64,")),
-          generatedTearRendered: Boolean(generatedTearImg && generatedTearImg.src.startsWith("data:image/png;base64,")),
-          artTearSummaryText,
-          defaultAuthorMode,
-          rev3Authored,
-          rev3HasSpecJson: rev3SpecText.includes('"itemId"'),
-          reviewInvalidatedOnEdit,
-          rev4SavedApproved,
-          rev3Restored,
-          saveSlotOptions,
-          rev4LogScannedFail,
-          rev4LogBadgeText,
-          rev4GameVersion,
-          rev4RgonVersion,
-          rev4TruncatedErrorLength: rev4TruncatedErrorText.length,
-          rev4TruncatedHasRev4: rev4TruncatedErrorText.includes("rev-0004"),
-          rev4TruncatedBounded: rev4TruncatedErrorText.length > 0 && rev4TruncatedErrorText.length <= 1200,
-          rev4FailRecorded,
-          rev3LogScannedPass,
-          rev3PassRecorded,
-          rendererErrors: Array.isArray(window.__workbenchErrors) ? window.__workbenchErrors : [],
+          library: Array.isArray(items) && document.querySelector("#count").textContent === String(items.length),
+          advanced, enabled,
+          composer: Boolean(document.querySelector("textarea")),
+          send: buttons.some(b => /send/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
+          newItem: buttons.some(b => /new item/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
+          chat: typeof api.sendMessage === "function" && typeof api.openItem === "function",
         };
-      })();
+      })()
     `);
-
-    await new Promise((resolve, reject) => {
-      win.webContents.once("did-finish-load", resolve);
-      win.webContents.once("did-fail-load", (_event, errorCode, errorDescription) => {
-        reject(new Error(`did-fail-load on reload (${errorCode}): ${errorDescription}`));
-      });
-      win.webContents.reload();
-    });
-
-    const reloadReady = await waitForWorkbenchReady(win);
-    const afterReload = await win.webContents.executeJavaScript(`
-      (async () => {
-        const draftButtons = Array.from(document.querySelectorAll("#drafts-list .draft-item"));
-        if (draftButtons[0]) draftButtons[0].click();
-        const deadline = Date.now() + 6000;
-        while (Date.now() < deadline) {
-          const revCount = document.querySelectorAll("#revisions-list [data-revision-id]").length;
-          const badge = document.querySelector("#review-status-badge");
-          const savedScenarios = document.querySelectorAll("#log-saved-results-list .log-saved-item").length;
-          if (revCount === 4 && badge?.dataset.reviewState === "approved" && savedScenarios === 1) break;
-          await new Promise((r) => setTimeout(r, 40));
-        }
-        const savedItem = document.querySelector("#log-saved-results-list .log-saved-item");
-        return {
-          draftCount: draftButtons.length,
-          revisionIds: Array.from(
-            document.querySelectorAll("#revisions-list [data-revision-id]"),
-          ).map((el) => el.dataset.revisionId),
-          loadedTitle: document.querySelector("#draft-title").value,
-          loadedReviewState: document.querySelector("#review-status-badge")?.dataset.reviewState || "",
-          loadedLuaHasReviewEdit: (document.querySelector("#lua-code-box")?.value || "").includes(
-            "Human-reviewed smoke test edit",
-          ),
-          restoredScenarioCount: document.querySelectorAll("#log-saved-results-list .log-saved-item").length,
-          restoredScenarioStatus: savedItem?.dataset.scenarioStatus || "",
-          restoredScenarioRevision: savedItem?.dataset.revisionId || "",
-          restoredScenarioSlot: savedItem?.dataset.saveSlot || "",
-          rendererErrors: Array.isArray(window.__workbenchErrors) ? window.__workbenchErrors : [],
-        };
-      })();
-    `);
-
-    const failures = [];
-    if (loadFailed) failures.push(loadFailed);
-    if (processGone) failures.push(processGone);
-    if (consoleErrors.length > 0) failures.push(`console errors: ${consoleErrors.join(" | ")}`);
-    if (inspection.rendererErrors.length > 0) {
-      failures.push(`renderer errors: ${inspection.rendererErrors.join(" | ")}`);
+    if (errors.length || !Object.values(result).every(Boolean)) {
+      throw new Error(JSON.stringify({ result, errors }));
     }
-    if (afterReload.rendererErrors.length > 0) {
-      failures.push(`post-reload renderer errors: ${afterReload.rendererErrors.join(" | ")}`);
-    }
-    if (!inspection.hasRoot) failures.push("missing #workbench-root");
-    if (!inspection.hasStatusBar) failures.push("missing #status-bar");
-    if (!initialReady.statusLoaded) failures.push("status bar never finished loading initial status");
-    if (!initialReady.draftsLoaded) failures.push("drafts pane never finished initial load");
-    if (!inspection.hasActionsBar) failures.push("missing #actions-bar");
-    if (!inspection.initialEmptyVisible) failures.push("expected empty state on fresh smoke store");
-    if (!inspection.rev1Saved) failures.push("failed to save revision 1 via IPC");
-    if (!inspection.rev2Saved) failures.push("failed to save revision 2 via IPC");
-    if (!inspection.historicalShown) failures.push("historical revision banner did not activate");
-    if (inspection.rev1NotesRestored !== "Smoke test rev 1") {
-      failures.push(`expected rev-0001 notes restored, got "${inspection.rev1NotesRestored}"`);
-    }
-    if (!reloadReady.draftsLoaded) failures.push("drafts failed to load after refresh");
-    if (afterReload.draftCount !== 1) {
-      failures.push(`expected 1 persisted draft after refresh, got ${afterReload.draftCount}`);
-    }
-    if (afterReload.revisionIds.length !== 4) {
-      failures.push(`expected 4 persisted revisions after refresh, got ${afterReload.revisionIds.length}`);
-    }
-    if (afterReload.loadedTitle !== "Smoke Wall Breaker") {
-      failures.push(`expected persisted title after refresh, got "${afterReload.loadedTitle}"`);
-    }
-    if (afterReload.loadedReviewState !== "approved") {
-      failures.push(`expected latest revision reviewState "approved" after refresh, got "${afterReload.loadedReviewState}"`);
-    }
-    if (!afterReload.loadedLuaHasReviewEdit) {
-      failures.push("expected latest revision Lua edit to persist after refresh");
-    }
-
-    for (const enabledAction of [
-      "save-draft",
-      "generate",
-      "validate",
-      "sync",
-      "reload",
-      "launch",
-      "open-log",
-    ]) {
-      const btn = inspection.actions.find((a) => a.action === enabledAction);
-      if (!btn || btn.disabled) {
-        failures.push(`Action "${enabledAction}" must be enabled in Milestone 7`);
-      }
-    }
-    if (!inspection.validationPassed) {
-      failures.push("Offline validation of sample package ember-charm did not reach pass state");
-    }
-    if (inspection.validationCheckCount < 7) {
-      failures.push(`Expected >= 7 validation checks rendered, got ${inspection.validationCheckCount}`);
-    }
-    if (!inspection.luaPreviewHasEmberCharm) {
-      failures.push("Sample package Lua preview did not render ember_charm");
-    }
-    if (!inspection.iconPreviewRendered) {
-      failures.push("Sample package icon preview did not render data URL image");
-    }
-    if (!inspection.reloadGuidanceLoaded) {
-      failures.push("Reload guidance did not render luamod command");
-    }
-    if (!/Save File 2 or 3/i.test(inspection.saveSafetyText)) {
-      failures.push("Session guidance missing Save File 2 or 3 safety reminder");
-    }
-    if (inspection.defaultArtBackend !== "placeholder") {
-      failures.push(`Expected default art backend "placeholder", got "${inspection.defaultArtBackend}"`);
-    }
-    if (inspection.defaultAuthorMode !== "template") {
-      failures.push(`Expected default author mode "template", got "${inspection.defaultAuthorMode}"`);
-    }
-    if (!inspection.artGenerated) {
-      failures.push("Offline placeholder art generation did not reach ready state");
-    }
-    if (!inspection.generatedIconRendered) {
-      failures.push("Generated 32x32 icon preview did not render");
-    }
-    if (!inspection.generatedTearRendered) {
-      failures.push("Generated 256x64 regular-tear atlas preview did not render");
-    }
-    if (!inspection.artTearSummaryText.includes("RegularTear1") || !inspection.artTearSummaryText.includes("RegularTear13")) {
-      failures.push("Art tear summary missing RegularTear1–RegularTear13 info");
-    }
-    if (!inspection.rev3Authored) {
-      failures.push("Offline template item authoring did not create validated rev-0003");
-    }
-    if (!inspection.rev3HasSpecJson) {
-      failures.push("Authored revision spec JSON editor did not populate");
-    }
-    if (!inspection.reviewInvalidatedOnEdit) {
-      failures.push("Editing Lua did not invalidate human review checkbox");
-    }
-    if (!inspection.rev4SavedApproved) {
-      failures.push("Saving human-reviewed Lua edit did not create approved rev-0004");
-    }
-    if (!inspection.rev3Restored) {
-      failures.push("Selecting historical rev-0003 did not restore unedited Lua & unreviewed badge");
-    }
-    if (
-      !Array.isArray(inspection.saveSlotOptions) ||
-      inspection.saveSlotOptions.join(",") !== "2,3"
-    ) {
-      failures.push(
-        `Log scenario save slot options must strictly be 2,3 (got ${JSON.stringify(inspection.saveSlotOptions)})`,
-      );
-    }
-    if (!inspection.rev4LogScannedFail) {
-      failures.push("Scanning fixture log on rev-0004 did not report fail with Lua error");
-    }
-    if (!inspection.rev4LogBadgeText.includes("rev-0004")) {
-      failures.push(`Expected log revision badge to bind rev-0004, got "${inspection.rev4LogBadgeText}"`);
-    }
-    if (!inspection.rev4GameVersion.includes("Repentance+")) {
-      failures.push(`Expected detected game version on rev-0004, got "${inspection.rev4GameVersion}"`);
-    }
-    if (inspection.rev4RgonVersion !== "v1.1.3") {
-      failures.push(`Expected detected REPENTOGON version "v1.1.3", got "${inspection.rev4RgonVersion}"`);
-    }
-    if (!inspection.rev4TruncatedHasRev4 || !inspection.rev4TruncatedBounded) {
-      failures.push("Truncated game error on rev-0004 was missing revision binding or exceeded bounds");
-    }
-    if (!inspection.rev4FailRecorded) {
-      failures.push("Failed to record fail scenario result on rev-0004");
-    }
-    if (!inspection.rev3LogScannedPass) {
-      failures.push("Scanning fixture log on rev-0003 did not report pass without rev-0004 error");
-    }
-    if (!inspection.rev3PassRecorded) {
-      failures.push("Failed to record pass scenario result on rev-0003");
-    }
-    if (
-      afterReload.restoredScenarioCount !== 1 ||
-      afterReload.restoredScenarioStatus !== "fail" ||
-      afterReload.restoredScenarioRevision !== "rev-0004" ||
-      afterReload.restoredScenarioSlot !== "2"
-    ) {
-      failures.push(
-        `Expected persisted rev-0004 fail scenario on Save File 2 after reload, got ${JSON.stringify({
-          count: afterReload.restoredScenarioCount,
-          status: afterReload.restoredScenarioStatus,
-          revision: afterReload.restoredScenarioRevision,
-          slot: afterReload.restoredScenarioSlot,
-        })}`,
-      );
-    }
-
-    for (const pane of inspection.panes) {
-      if (!pane.present) failures.push(`missing pane: ${pane.name}`);
-    }
-    for (const badge of inspection.badges) {
-      if (!badge.present || !badge.text) failures.push(`missing or empty status badge: ${badge.name}`);
-    }
-
-    if (failures.length > 0) {
-      console.error(`Smoke test failed: ${failures.join("; ")}`);
-      cleanupSmokeTempDir();
-      app.exit(1);
-      return;
-    }
-
-    console.log(
-      JSON.stringify({
-        smokeTest: "ok",
-        title: inspection.title,
-        badges: inspection.badges.map((badge) => ({
-          name: badge.name,
-          state: badge.state,
-          text: badge.text,
-        })),
-        actions: inspection.actions.map((action) => action.label),
-        draftPersistence: {
-          draftCount: afterReload.draftCount,
-          revisions: afterReload.revisionIds,
-          preservedAcrossReload: true,
-        },
-        offlineValidation: {
-          samplePackage: "ember_charm",
-          passed: inspection.validationPassed,
-          badge: inspection.validationBadgeText,
-          checkCount: inspection.validationCheckCount,
-          iconPreviewRendered: inspection.iconPreviewRendered,
-        },
-        sessionGuidance: {
-          reloadCommand: inspection.reloadCommandText,
-          saveSafetyPresent: /Save File 2 or 3/i.test(inspection.saveSafetyText),
-        },
-        artGeneration: {
-          defaultBackend: inspection.defaultArtBackend,
-          generated: inspection.artGenerated,
-          iconRendered: inspection.generatedIconRendered,
-          tearAtlasRendered: inspection.generatedTearRendered,
-          summary: inspection.artTearSummaryText,
-        },
-        authoringAndReview: {
-          defaultAuthorMode: inspection.defaultAuthorMode,
-          rev3Authored: inspection.rev3Authored,
-          reviewInvalidatedOnEdit: inspection.reviewInvalidatedOnEdit,
-          rev4SavedApproved: inspection.rev4SavedApproved,
-          rev3Restored: inspection.rev3Restored,
-          persistedReviewState: afterReload.loadedReviewState,
-        },
-        logScenarios: {
-          saveSlotOptions: inspection.saveSlotOptions,
-          rev4LogScannedFail: inspection.rev4LogScannedFail,
-          rev4TruncatedErrorLength: inspection.rev4TruncatedErrorLength,
-          rev4FailRecorded: inspection.rev4FailRecorded,
-          rev3LogScannedPass: inspection.rev3LogScannedPass,
-          rev3PassRecorded: inspection.rev3PassRecorded,
-          restoredAfterReload: {
-            revision: afterReload.restoredScenarioRevision,
-            status: afterReload.restoredScenarioStatus,
-            saveSlot: afterReload.restoredScenarioSlot,
-          },
-        },
-      }),
-    );
-    cleanupSmokeTempDir();
+    console.log(JSON.stringify({ ok: true, ...result }));
     app.exit(0);
   } catch (error) {
-    console.error(`Smoke test failed: ${error?.message || String(error)}`);
-    cleanupSmokeTempDir();
+    console.error("Launcher check failed", error.message);
     app.exit(1);
   } finally {
-    clearTimeout(timeoutHandle);
-    if (!win.isDestroyed()) win.destroy();
+    clearTimeout(timeout);
     cleanupSmokeTempDir();
   }
 }
@@ -1360,8 +787,8 @@ async function handleInspectLogScenario(rawInput = {}) {
   let targetLogPath = null;
   if (typeof input.logPath === "string" && input.logPath.trim()) {
     targetLogPath = path.resolve(input.logPath.trim());
-  } else if (isSmokeTest && smokeFixtureLogPath) {
-    targetLogPath = smokeFixtureLogPath;
+  } else if (isSmokeTest) {
+    targetLogPath = path.join(smokeTempDir, "fixture-log.txt");
   } else if (!savedOnly) {
     const paths = await resolveSessionPaths();
     targetLogPath = paths.logPath;
@@ -1454,6 +881,37 @@ async function handleRecordScenarioResult(rawInput = {}) {
     };
   }
 }
+
+const itemChat = createItemChat({
+  rootDir: path.dirname(workbenchStore.baseDir),
+  library: createItemLibrary({ rootDir: path.dirname(workbenchStore.baseDir) }),
+  infer: inferItemIntent,
+  build: buildChatPackage,
+  checkEffect: assertItemEffect,
+  install: installChatItem,
+  uninstall: uninstallChatItem,
+  modelClient: createHttpModelComplete(),
+  getBackend: configuredArtBackend,
+  async getSession() {
+    const { state } = await detectIsaacProcesses();
+    return { state, targetModDir: (await resolveSessionPaths()).modDir };
+  },
+  smoke: isSmokeTest,
+});
+
+ipcMain.handle("workbench:list-items", () => itemChat.list());
+ipcMain.handle("workbench:open-item", (_event, itemId) => itemChat.open(itemId));
+ipcMain.handle("workbench:delete-item", (_event, itemId) => itemChat.remove(itemId));
+ipcMain.handle("workbench:sync-item", (_event, itemId) => itemChat.sync(itemId));
+ipcMain.handle("workbench:send-message", async (event, input) => {
+  try {
+    return await itemChat.send(input, (message) => {
+      if (!event.sender.isDestroyed()) event.sender.send("workbench:progress", message);
+    });
+  } catch (error) {
+    throw new Error(sanitizeAuthorErrorMessage(error.message).slice(0, 300));
+  }
+});
 
 ipcMain.handle("workbench:get-status", async (_event, packageDir) =>
   collectWorkbenchStatus({ packageDir: resolvePackageDir(packageDir) }),

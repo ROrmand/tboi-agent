@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { slugifyItemId } from "../bridge/item-author.mjs";
 import { ITEM_ID_PATTERN } from "../bridge/item-package.mjs";
+import { validateItemPackage } from "../bridge/item-validate.mjs";
 
 function checkId(itemId) {
   if (typeof itemId !== "string" || !ITEM_ID_PATTERN.test(itemId)) {
@@ -109,6 +110,25 @@ export function createItemChat({
     async list() { await ready(); return library.list(); },
     open,
     send,
+    sync(itemId) {
+      checkId(itemId);
+      return change(async (targetModDir) => {
+        const current = await open(itemId);
+        const { intent, packageDir } = current;
+        if (!intent || typeof intent !== "object") {
+          throw new Error("Send a change to rebuild this imported item before installing it.");
+        }
+        const report = await validateItemPackage(packageDir);
+        if (!report.valid || report.itemId !== itemId) throw new Error("The item package failed validation.");
+        await checkEffect({ packageDir, intent });
+        const { installed, message } = await install({ packageDir, intent, targetModDir });
+        if (!installed) throw new Error(message || "The item could not be installed.");
+        const record = current.installed ? current : await library.put({
+          ...current, installed, messages: [...current.messages, { role: "assistant", content: message }],
+        });
+        return { record, message };
+      });
+    },
     remove(itemId) {
       checkId(itemId);
       return change(async (targetModDir) => {

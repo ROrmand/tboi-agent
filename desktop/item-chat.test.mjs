@@ -89,6 +89,9 @@ test("Send installs into an isolated mod, survives library restart and removes t
   assert.match(await readFile(xml, "utf8"), /Big Hit/);
   await access(path.join(item.packageDir, "item.lua"));
   assert.deepEqual(await createItemLibrary({ rootDir }).list(), [item]);
+  const retried = await chat.sync(item.itemId);
+  assert.equal(retried.record.installed, true);
+  assert.equal((await readFile(xml, "utf8")).match(/Big Hit/g).length, 1);
   await chat.remove(item.itemId);
   assert.doesNotMatch(await readFile(xml, "utf8"), /Big Hit/);
 });

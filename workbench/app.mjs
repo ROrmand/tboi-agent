@@ -304,7 +304,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   get("retry").addEventListener("click", load);
   get("new-item").addEventListener("click", () => run(() => select(null)));
   get("example").addEventListener("click", () => {
-    message.value = "Make a potion that turns tears into fireflies.";
+    message.value = "Make a red potion that gives me a damage boost.";
     controls();
     message.focus();
   });
@@ -376,7 +376,13 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     inspect: dir => api.inspectPackage(dir),
     validate: dir => api.validatePackage(dir),
     reload: dir => api.getReloadGuidance(dir),
-    sync: dir => api.syncPackage(dir),
+    sync: async () => {
+      const { record, message } = await api.syncItem(current.itemId);
+      records = [record, ...records.filter(item => item.itemId !== record.itemId)];
+      select(record);
+      get("package-path").textContent = record.packageDir;
+      return { message };
+    },
     launch: () => api.launchRepentogon(),
     log: () => api.openLog(),
   };
@@ -400,7 +406,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     }));
   }
   get("delete").addEventListener("click", () => run(async () => {
-    if (!current || !confirmAction(`Delete “${current.name}” and its conversation?`)) return;
+    if (!current || !confirmAction(`Delete “${current.name}” and its conversation${current.installed ? " and remove it from the mod" : ""}?`)) return;
     const id = current.itemId;
     await api.deleteItem(id);
     records = records.filter(record => record.itemId !== id);

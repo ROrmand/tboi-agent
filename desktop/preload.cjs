@@ -3,6 +3,16 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("workbenchApi", Object.freeze({
+  listItems: () => ipcRenderer.invoke("workbench:list-items"),
+  openItem: (itemId) => ipcRenderer.invoke("workbench:open-item", itemId),
+  sendMessage: (input) => ipcRenderer.invoke("workbench:send-message", input),
+  deleteItem: (itemId) => ipcRenderer.invoke("workbench:delete-item", itemId),
+  syncItem: (itemId) => ipcRenderer.invoke("workbench:sync-item", itemId),
+  onProgress: (callback) => {
+    const listener = (_event, message) => callback(message);
+    ipcRenderer.on("workbench:progress", listener);
+    return () => ipcRenderer.removeListener("workbench:progress", listener);
+  },
   getStatus: (packageDir) => ipcRenderer.invoke("workbench:get-status", packageDir),
   listDrafts: () => ipcRenderer.invoke("workbench:list-drafts"),
   getDraft: (draftId) => ipcRenderer.invoke("workbench:get-draft", draftId),
