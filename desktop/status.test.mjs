@@ -286,7 +286,7 @@ function mockElement() {
   const handlers = new Map();
   const attributes = new Map();
   return {
-    children: [], value: "", dataset: {},
+    children: [], value: "", dataset: {}, scrollHeight: 100, clientHeight: 100, scrollTop: 0,
     addEventListener(type, handler) { handlers.set(type, handler); },
     fire(type, options) { return handlers.get(type)({ preventDefault() {}, ...options }); },
     click() { return this.fire("click"); },
@@ -339,15 +339,32 @@ test("chat sends once, shows progress, and replaces the same library row on foll
   const task = ui.composer.fire("submit");
   assert.equal(ui.send.disabled, true);
   assert.equal(ui.messages.children[0].textContent, "Make a bottle");
+  const activity = ui.messages.children[1];
+  const [summary, steps] = activity.children;
+  assert.equal(activity.open, true);
+  assert.equal(activity.dataset.state, "running");
+  ui.thread.scrollHeight = 500;
+  ui.thread.scrollTop = 370;
   ui.progressEvent("Drawing");
-  assert.equal(ui.progress.textContent, "Drawing");
+  assert.equal(ui.thread.scrollTop, 500);
+  ui.progressEvent({});
+  ui.progressEvent(" ");
+  ui.progressEvent("Checking");
+  assert.deepEqual(steps.children.map(row => [row.textContent, row.dataset.state]),
+    [["Drawing", "done"], ["Checking", "running"]]);
   ui.message.value = "duplicate";
   await ui.composer.fire("submit");
   pending.resolve(item);
   await task;
-  assert.equal(ui.progress.textContent, "");
+  assert.equal(activity.open, false);
+  assert.equal(activity.dataset.state, "done");
+  assert.equal(summary.textContent, "Completed · 2 steps");
+  assert.equal(steps.children[1].dataset.state, "done");
+  ui.progressEvent("late");
+  assert.equal(steps.children.length, 2);
   assert.equal(ui.card.hidden, false);
-  assert.equal(ui.messages.children[1].textContent, "Done");
+  assert.equal(ui.messages.children[1], activity);
+  assert.equal(ui.messages.children[2].textContent, "Done");
   assert.equal(ui.items.children[0].getAttribute("aria-current"), "true");
   assert.match(ui.items.children[0].children[1].children[2].textContent, /Quality 0/);
   ui.message.value = "brighter";
@@ -360,7 +377,72 @@ test("chat sends once, shows progress, and replaces the same library row on foll
   assert.match(ui.items.children[0].title, /Brighter bottle/);
   ui.destroy();
   ui.progressEvent("late");
-  assert.equal(ui.progress.textContent, "");
+  assert.equal(steps.children.length, 2);
+});
+
+test("activity respects scroll position, marks failure, replaces on retry, and clears on switch", async () => {
+  let attempt = 0;
+  const pending = Promise.withResolvers();
+  const other = { ...item, itemId: "charm", name: "Charm" };
+  const ui = await fixture({
+    listItems: async () => [other],
+    openItem: async id => (id === other.itemId ? other : item),
+    sendMessage: () => (attempt++ === 0 ? pending.promise : Promise.resolve(item)),
+  });
+  ui.message.value = "Make a bottle";
+  const task = ui.composer.fire("submit");
+  ui.thread.scrollHeight = 900;
+  ui.thread.scrollTop = 42;
+  ui.progressEvent("Drawing frame 2 of 4");
+  assert.equal(ui.thread.scrollTop, 42);
+  pending.reject(new Error("Offline"));
+  await task;
+  const [panel] = ui.messages.children;
+  assert.equal(panel.open, true);
+  assert.equal(panel.dataset.state, "failed");
+  assert.equal(panel.children[0].textContent, "Failed · 1 step");
+  assert.equal(panel.children[1].children[0].dataset.state, "failed");
+  assert.equal(ui.thread.scrollTop, 42);
+  await ui.composer.fire("submit");
+  assert.equal(ui.messages.children.length, 3);
+  assert.equal(ui.messages.children.includes(panel), false);
+  const retryPanel = ui.messages.children[1];
+  assert.equal(retryPanel.dataset.state, "done");
+  await ui.items.children[1].click();
+  assert.equal(ui.messages.children.length, 2);
+  assert.equal(ui.messages.children.includes(retryPanel), false);
+  assert.equal(ui.messages.children[0].textContent, "Make a bottle");
+  assert.equal(ui.messages.children[1].textContent, "Done");
+});
+
+test("background art status clears independently and frame strips stay on the item card", async () => {
+  let notify;
+  const record = { ...item, effectPreviews: [
+    { id: "placed_object", dataUrl: "data:image/png;base64,AAAA" },
+    { id: "effect", dataUrl: "https://example.com/image.png" },
+    { id: " ", dataUrl: "data:image/png;base64,AAAA" },
+    null,
+  ] };
+  const ui = await fixture({
+    onArtStatus(callback) { notify = callback; return () => { notify = null; }; },
+    listItems: async () => [record], openItem: async () => record,
+  });
+  notify("Starting art server…");
+  assert.equal(ui["art-status"].textContent, "Starting art server…");
+  assert.equal(ui.message.disabled, false);
+  await ui.items.children[0].click();
+  assert.equal(ui.items.children[0].children[1].children.length, 3);
+  const copy = ui.card.children[0].children[1];
+  assert.equal(copy.children.length, 4);
+  const strip = copy.children[3];
+  assert.equal(strip.children[0].textContent, "placed object");
+  assert.equal(strip.children[1].src, record.effectPreviews[0].dataUrl);
+  strip.children[1].fire("error");
+  assert.equal(strip.hidden, true);
+  notify("  ");
+  assert.equal(ui["art-status"].textContent, "");
+  ui.destroy();
+  assert.equal(notify, null);
 });
 
 function mockPictureApis(t) {
@@ -447,7 +529,8 @@ test("failed sends preserve conversation and unsent text separately for each ite
   ui.message.value = "more light";
   await ui.composer.fire("submit");
   assert.equal(ui.error.textContent, "Offline");
-  assert.equal(ui.messages.children.length, 2);
+  assert.equal(ui.messages.children.length, 3);
+  assert.equal(ui.messages.children[2].dataset.state, "failed");
   assert.equal(ui.message.value, "more light");
   assert.equal(ui.send.disabled, false);
   await ui["new-item"].click();

@@ -122,18 +122,49 @@ body:has(aside[hidden]) main { grid-column: 1/-1 }
 #messages p { margin: 0 0 25px; white-space: pre-wrap; line-height: 1.6; font-size: 16px }
 #messages .user { width: fit-content; max-width: 84%; margin-left: auto; padding: 12px 18px; background: #dabf9e91; border-radius: 17px 17px 3px 17px }
 #messages .assistant::before { content: "Workbench"; display: block; font: 20px var(--heading); text-transform: uppercase; margin-bottom: 6px }
+.activity {
+  margin: 0 0 22px; padding: 4px 10px; font-size: 14px; color: var(--muted);
+  border: 1px dashed #886f5870; border-radius: 6px 10px 7px 11px;
+  background: url("./grain.svg"), #fff6e766;
+}
+.activity[data-state=running] summary,.activity summary:hover,.activity li[data-state=running] { color: var(--ink) }
+.activity ol { list-style: none; margin: 4px 0 8px 4px; padding: 0 }
+.activity ol:empty { display: none }
+.activity li { position: relative; padding-left: 28px }
+.activity li + li { margin-top: 10px }
+.activity li:not(:last-child)::after {
+  content: ""; position: absolute; left: 8px; top: 20px; bottom: -10px; border-left: 1px solid #886f5880;
+}
+.activity li::before {
+  content: "✓"; position: absolute; top: 2px; left: 0; width: 17px; height: 17px;
+  text-align: center; line-height: 17px; font-weight: 700; color: #456034;
+}
+.activity li[data-state=running] { font-weight: 600 }
+.activity li[data-state=running]::before {
+  content: ""; box-sizing: border-box; border: 2px solid #886f5860; border-top-color: var(--ink);
+  border-radius: 50%; animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .activity li[data-state=running]::before { animation: none } }
+.activity[data-state=failed] summary,.activity li[data-state=failed] { color: var(--red) }
+.activity li[data-state=failed]::before { content: "×"; color: inherit }
 #card { filter: drop-shadow(2px 3px 0 #37211366) }
 .item { background: url("./grain.svg"),var(--paper); clip-path: var(--tear); padding: 28px; gap: 25px }
 .item .slot { width: 86px }
 .item strong { font: 28px/1.2 var(--heading); margin-bottom: 8px; text-transform: uppercase }
 .item .effect { font-size: 16px }
+.item .frames { margin-top: 12px; border-top: 1px dashed #886f5880 }
+.frames img {
+  display: block; margin-top: 4px; height: 64px; max-width: 100%; object-fit: contain;
+  image-rendering: pixelated; background: #fff6e780; border-radius: 5px;
+}
 footer { width: min(100% - 48px,760px); padding: 6px 0 28px }
 #composer { border: 2px solid; border-radius: 14px 9px 13px 8px; padding: 14px; background: #fff6e7; box-shadow: 2px 4px 0 #38271c66 }
 #composer:focus-within { box-shadow: 2px 4px 0 var(--ink) }
 textarea { background: transparent; outline: none !important; width: 100%; resize: none; border: 0; font-size: 16px; field-sizing: content; min-height: 52px; max-height: 22vh }
-textarea::placeholder,#progress { color: var(--muted) }
-#progress { font-size: 14px; margin-right: auto; overflow-wrap: anywhere }
-#attach { flex: none; border: 2px dashed; border-radius: 7px 5px 9px 6px }
+textarea::placeholder,#art-status { color: var(--muted) }
+#art-status:not(:empty) { font-size: 14px; margin-bottom: 8px; max-height: 12vh; overflow: auto }
+#attach { margin-left: auto; flex: none; border: 2px dashed; border-radius: 7px 5px 9px 6px }
 #picture-note { display: block; color: var(--muted); margin: 9px 0 }
 .pictures { display: flex; flex-wrap: wrap; gap: 12px }
 #messages .pictures { margin-top: 8px }

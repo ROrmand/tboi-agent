@@ -204,7 +204,13 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   let records = [];
   let current = null;
   let busy = false;
-  let sending = false;
+  const activities = new Map();
+  let sending = null;
+  const conversation = get("thread");
+
+  function following() {
+    return conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 40;
+  }
 
   function element(tag, text = "", className = "") {
     const node = doc.createElement(tag);
@@ -230,6 +236,20 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     if (row) meta.push(timeLabel(record.updatedAt));
     else meta.push(record.installed ? "Installed" : "Not installed");
     copy.appendChild(element("small", meta.filter(Boolean).join(" · ")));
+    if (!row && Array.isArray(record.effectPreviews)) {
+      for (const preview of record.effectPreviews) {
+        if (typeof preview?.id !== "string" || !preview.id.trim() || typeof preview.dataUrl !== "string" ||
+            !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(preview.dataUrl)) continue;
+        const strip = element("span", "", "frames");
+        const label = preview.id.trim().replaceAll("_", " ");
+        const img = element("img");
+        img.src = preview.dataUrl;
+        img.alt = `${label} frames`;
+        img.addEventListener("error", () => { strip.hidden = true; });
+        strip.replaceChildren(element("small", label), img);
+        copy.appendChild(strip);
+      }
+    }
     node.replaceChildren(slot, copy);
     if (row) {
       node.title = [record.name, record.description, record.updatedAt].join("\n");
@@ -286,8 +306,8 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     get("picture-note").hidden = !references.length;
   }
 
-  function thread(pending) {
-    get("welcome").hidden = Boolean(current || pending);
+  function thread(pending, follow = true) {
+    get("welcome").hidden = Boolean(current || pending || activities.size);
     const history = [...(current?.messages ?? [])];
     if (pending) history.push(pending);
     const messages = history.map(({ role, content, references }) => {
@@ -300,13 +320,17 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       }
       return row;
     });
-    get("messages").replaceChildren(...messages);
+    for (const [index, activity] of activities) {
+      messages[index] = [activity, ...(messages[index] ? [messages[index]] : [])];
+    }
+    get("messages").replaceChildren(...messages.flat());
     get("card").hidden = !current || Boolean(pending);
     get("card").replaceChildren(...(current ? [itemView(current, false)] : []));
-    get("thread").scrollTop = get("thread").scrollHeight;
+    if (follow) conversation.scrollTop = conversation.scrollHeight;
   }
 
-  function select(record) {
+  function select(record, follow = true) {
+    if (!sending && (!record || record.itemId !== current?.itemId)) activities.clear();
     drafts.set(current?.itemId ?? null, { text: message.value, references });
     current = record;
     const draft = drafts.get(record?.itemId ?? null);
@@ -316,7 +340,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     message.placeholder = record ? "Describe what to change…" : "Describe your item…";
     if (compact.matches) showLibrary(false);
     library();
-    thread();
+    thread(null, follow);
   }
 
   function controls() {
@@ -403,8 +427,45 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       get("composer").requestSubmit();
     }
   });
+  const unsubscribeArt = api?.onArtStatus?.(line => {
+    if (typeof line === "string") get("art-status").textContent = line.trim();
+  });
+  function startActivity(index) {
+    const panel = element("details", "", "activity");
+    const summary = element("summary", "Working…");
+    const steps = element("ol");
+    panel.dataset.state = "running";
+    panel.open = true;
+    panel.replaceChildren(summary, steps);
+    activities.set(index, panel);
+    let last;
+    return {
+      append(line) {
+        if (last) last.dataset.state = "done";
+        last = element("li", line);
+        last.dataset.state = "running";
+        steps.appendChild(last);
+        summary.textContent = `Working · Step ${steps.children.length}`;
+      },
+      finish(failed) {
+        const count = steps.children.length;
+        panel.dataset.state = failed ? "failed" : "done";
+        if (last) last.dataset.state = panel.dataset.state;
+        summary.textContent = (failed ? "Failed" : "Completed") +
+          (count ? ` · ${count} step${count === 1 ? "" : "s"}` : "");
+        if (!failed && following()) panel.open = false;
+        if (failed) {
+          activities.delete(index);
+          activities.set(index - 1, panel);
+        }
+      },
+    };
+  }
   const unsubscribe = api?.onProgress?.(line => {
-    if (sending && typeof line === "string") get("progress").textContent = line;
+    if (!sending || typeof line !== "string" || !line.trim()) return;
+    const follow = following();
+    sending.append(line.trim());
+    if (follow) conversation.scrollTop = conversation.scrollHeight;
   });
   get("composer").addEventListener("submit", event => {
     event.preventDefault();
@@ -416,24 +477,28 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       message.value = "";
       references = [];
       showPictures();
-      sending = true;
-      get("progress").textContent = "Working…";
+      const length = current?.messages?.length ?? 0;
+      activities.delete(length);
+      sending = startActivity(length + 1);
       thread({ role: "user", content: text, references: pictures });
       try {
         const input = { itemId: current?.itemId ?? null, message: text };
         if (pictures.length) input.references = pictures;
         const record = await api.sendMessage(input);
         records = [record, ...records.filter(item => item.itemId !== record.itemId)];
-        select(record);
+        const follow = following();
+        sending.finish(false);
+        select(record, follow);
       } catch (error) {
         message.value = original;
         references = pictures;
         showPictures();
-        thread();
+        const follow = following();
+        sending.finish(true);
+        thread(null, follow);
         throw error;
       } finally {
-        sending = false;
-        get("progress").textContent = "";
+        sending = null;
       }
     });
   });
@@ -510,7 +575,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     drafts.delete(id);
   }));
 
-  return { ready: load(), destroy: () => unsubscribe?.() };
+  return { ready: load(), destroy() { unsubscribe?.(); unsubscribeArt?.(); } };
 }
 
 if (typeof window !== "undefined") {
