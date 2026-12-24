@@ -1,0 +1,26 @@
+{
+  "templateId": "effect_burst_v1",
+  "assetClass": "effect",
+  "columns": 4,
+  "rows": 1,
+  "cellWidth": 32,
+  "cellHeight": 32,
+  "pivotX": 16,
+  "pivotY": 16,
+  "fitWidth": 30,
+  "fitHeight": 30,
+  "fps": 30,
+  "defaultAnimation": "Play",
+  "animations": [
+    {
+      "name": "Play",
+      "loop": false,
+      "frames": [
+        { "index": 0, "delay": 3 },
+        { "index": 1, "delay": 3 },
+        { "index": 2, "delay": 3 },
+        { "index": 3, "delay": 3 }
+      ]
+    }
+  ]
+}

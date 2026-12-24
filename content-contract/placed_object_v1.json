@@ -1,0 +1,30 @@
+{
+  "templateId": "placed_object_v1",
+  "assetClass": "placed_object",
+  "columns": 2,
+  "rows": 1,
+  "cellWidth": 32,
+  "cellHeight": 32,
+  "pivotX": 16,
+  "pivotY": 16,
+  "fitWidth": 30,
+  "fitHeight": 30,
+  "fps": 30,
+  "defaultAnimation": "Idle",
+  "animations": [
+    {
+      "name": "Idle",
+      "loop": true,
+      "frames": [
+        { "index": 0, "delay": 1 }
+      ]
+    },
+    {
+      "name": "Arm",
+      "loop": false,
+      "frames": [
+        { "index": 1, "delay": 1 }
+      ]
+    }
+  ]
+}
