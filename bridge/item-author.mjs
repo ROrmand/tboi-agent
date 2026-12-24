@@ -657,7 +657,7 @@ async function resolveProviderEnv(options) {
   return { ...fileEnv, ...process.env };
 }
 
-function createHttpModelComplete(options = {}) {
+export function createHttpModelComplete(options = {}) {
   return async function httpComplete(request) {
     const env = await resolveProviderEnv(options);
     const apiKey =
@@ -720,7 +720,9 @@ function createHttpModelComplete(options = {}) {
             {
               role: "system",
               content:
-                "You author strict JSON Binding of Isaac Repentance+ item packages with keys spec, xml, and lua. Return JSON only.",
+                request.kind === "intent"
+                  ? "Interpret an item request using the requested JSON schema. Return JSON only."
+                  : "You author strict JSON Binding of Isaac Repentance+ item packages with keys spec, xml, and lua. Return JSON only.",
             },
             {
               role: "user",

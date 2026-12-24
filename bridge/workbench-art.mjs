@@ -1061,6 +1061,11 @@ async function readLocalEnvOptional(envFilePath) {
   return values;
 }
 
+export async function configuredArtBackend(options = {}) {
+  const env = await resolveRuntimeEnv(options);
+  return String(env.IMAGE_BACKEND || "placeholder").trim().toLowerCase();
+}
+
 async function resolveRuntimeEnv(options) {
   if (options.env && isPlainObject(options.env)) {
     return options.env;
