@@ -341,3 +341,88 @@ test("syncMod preserves installed custom items in content/items.xml and regenera
   }
 });
 
+function buildValidEffectAnm2(atlasName, clips) {
+  const names = Object.keys(clips);
+  const animations = names.map((name) => {
+    const frames = clips[name]
+      .map((cell) => `          <Frame XCrop="${cell * 32}" YCrop="0" Width="32" Height="32" Delay="1" />`)
+      .join("\n");
+    return (
+      `    <Animation Name="${name}" FrameNum="${clips[name].length}" Loop="true">\n` +
+      `      <LayerAnimations><LayerAnimation LayerId="0" Visible="true">\n${frames}\n      </LayerAnimation></LayerAnimations>\n` +
+      `    </Animation>`
+    );
+  }).join("\n");
+  return (
+    `<AnimatedActor>\n` +
+    `  <Info Fps="30" />\n` +
+    `  <Content><Spritesheets><Spritesheet Path="${atlasName}" Id="0" /></Spritesheets><Layers><Layer Name="Effect" Id="0" SpritesheetId="0" /></Layers></Content>\n` +
+    `  <Animations DefaultAnimation="${names[0]}">\n${animations}\n  </Animations>\n` +
+    `</AnimatedActor>\n`
+  );
+}
+
+test("syncCustomPackages installs effect PNG and ANM2 beside each other under resources/gfx/effects/custom/{itemId}/", async (t) => {
+  const target = await mkdtemp(path.join(os.tmpdir(), "mod-dst-effects-"));
+  const pkgBase = await mkdtemp(path.join(os.tmpdir(), "mod-pkg-effects-"));
+  t.after(async () => {
+    await rm(target, { recursive: true, force: true });
+    await rm(pkgBase, { recursive: true, force: true });
+  });
+
+  const pkgDir = path.join(pkgBase, "pulse_orb");
+  const sampleIcon = await readFile(path.join(SAMPLE_PACKAGE_DIR, "icon.png"));
+  const effectAtlas = await sharp({
+    create: { width: 128, height: 32, channels: 4, background: { r: 80, g: 220, b: 190, alpha: 1 } },
+  }).png().toBuffer();
+  const effectAnm2 = Buffer.from(buildValidEffectAnm2("effect.png", { Play: [0, 1, 2, 3] }), "utf8");
+
+  await writeItemPackage(pkgDir, {
+    spec: {
+      schemaVersion: 1,
+      itemId: "pulse_orb",
+      name: "Pulse Orb",
+      description: "Emits a shockwave",
+      quality: 2,
+      itemType: "passive",
+      tags: ["effect"],
+      hasCustomTears: false,
+      callbacksNeeded: ["MC_EVALUATE_CACHE"],
+      requiredApis: ["Sprite:Load"],
+      gameplaySummary: "Plays an effect burst.",
+      testScenario: {
+        setup: "Start Save File 2.",
+        action: "Give Pulse Orb.",
+        expected: "Pulse burst plays.",
+      },
+      effectAssets: [
+        { id: "effect", atlas: "effects/effect.png", anm2: "effects/effect.anm2" },
+      ],
+    },
+    xml: '<passive id="pulse_orb" name="Pulse Orb" description="Emits a shockwave" quality="2" gfx="custom/pulse_orb.png" />\n',
+    lua: 'return { id = "pulse_orb", register = function() end }\n',
+    iconBuffer: sampleIcon,
+    extraFiles: {
+      "effects/effect.png": effectAtlas,
+      "effects/effect.anm2": effectAnm2,
+    },
+  });
+
+  const luaOnly = await syncCustomPackages([pkgDir], target, { luaOnly: true });
+  assert.deepEqual(luaOnly.copied, ["custom_items/pulse_orb/item.lua"]);
+  await assert.rejects(readFile(path.join(target, "resources/gfx/effects/custom/pulse_orb/effect.png")), { code: "ENOENT" });
+
+  const full = await syncCustomPackages([pkgDir], target);
+  assert.deepEqual(full.copied, [
+    "custom_items/pulse_orb/item.lua",
+    "custom_items/pulse_orb/item.xml",
+    "custom_items/pulse_orb/spec.json",
+    "custom_items/pulse_orb/manifest.json",
+    "resources/gfx/items/collectibles/custom/pulse_orb.png",
+    "resources/gfx/effects/custom/pulse_orb/effect.anm2",
+    "resources/gfx/effects/custom/pulse_orb/effect.png",
+  ]);
+  assert.deepEqual(await readFile(path.join(target, "resources/gfx/effects/custom/pulse_orb/effect.png")), effectAtlas);
+  assert.deepEqual(await readFile(path.join(target, "resources/gfx/effects/custom/pulse_orb/effect.anm2")), effectAnm2);
+});
+

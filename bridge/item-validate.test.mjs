@@ -369,3 +369,157 @@ test("formatTruncatedErrors enforces maxIssues and maxChars deterministically wi
   // Valid report
   assert.equal(formatTruncatedErrors({ valid: true, errors: [] }), "No validation errors.");
 });
+
+function makeValidEffectAnm2(atlasName, clips) {
+  const names = Object.keys(clips);
+  const animations = names.map((name) => {
+    const frames = clips[name]
+      .map((cell) => `          <Frame XPosition="0" YPosition="0" XPivot="16" YPivot="16" XCrop="${cell * 32}" YCrop="0" Width="32" Height="32" XScale="100" YScale="100" Delay="1" />`)
+      .join("\n");
+    return (
+      `    <Animation Name="${name}" FrameNum="${clips[name].length}" Loop="true">\n` +
+      `      <RootAnimation><Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${clips[name].length}" /></RootAnimation>\n` +
+      `      <LayerAnimations>\n` +
+      `        <LayerAnimation LayerId="0" Visible="true">\n` +
+      `${frames}\n` +
+      `        </LayerAnimation>\n` +
+      `      </LayerAnimations>\n` +
+      `      <NullAnimations />\n` +
+      `      <Triggers />\n` +
+      `    </Animation>`
+    );
+  }).join("\n");
+  return (
+    `<AnimatedActor>\n` +
+    `  <Info Fps="30" />\n` +
+    `  <Content>\n` +
+    `    <Spritesheets><Spritesheet Path="${atlasName}" Id="0" /></Spritesheets>\n` +
+    `    <Layers><Layer Name="Effect" Id="0" SpritesheetId="0" /></Layers>\n` +
+    `    <Nulls />\n` +
+    `    <Events />\n` +
+    `  </Content>\n` +
+    `  <Animations DefaultAnimation="${names[0]}">\n` +
+    `${animations}\n` +
+    `  </Animations>\n` +
+    `</AnimatedActor>\n`
+  );
+}
+
+test("validateItemPackage validates effectAssets classes, clips, bounds, and tear coexistence", async (t) => {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "item-validate-effects-"));
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+
+  const iconBuffer = await makePngBuffer(32, 32);
+  const validDir = path.join(tmpRoot, "valid-effects-and-tears");
+  const validSpec = makeValidSpec({
+    itemId: "arc_mine",
+    name: "Arc Mine",
+    hasCustomTears: true,
+    callbacksNeeded: ["MC_EVALUATE_CACHE", "MC_POST_FIRE_TEAR"],
+    tearAssets: { atlas: "tear.png", anm2: "tear.anm2" },
+    effectAssets: [
+      { id: "projectile", atlas: "effects/projectile.png", anm2: "effects/projectile.anm2" },
+      { id: "placed_object", atlas: "effects/placed_object.png", anm2: "effects/placed_object.anm2" },
+      { id: "effect", atlas: "effects/effect.png", anm2: "effects/effect.anm2" },
+    ],
+  });
+  await writeItemPackage(validDir, {
+    spec: validSpec,
+    xml: '<passive id="arc_mine" name="Arc Mine" description="Radiates warm light" quality="3" gfx="custom/arc_mine.png" />\n',
+    lua: 'return { id = "arc_mine", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "tear.png": await makePngBuffer(256, 64),
+      "tear.anm2": makeValidTearAnm2(),
+      "effects/projectile.png": await makePngBuffer(32, 32),
+      "effects/projectile.anm2": Buffer.from(makeValidEffectAnm2("projectile.png", { Idle: [0] }), "utf8"),
+      "effects/placed_object.png": await makePngBuffer(64, 32),
+      "effects/placed_object.anm2": Buffer.from(makeValidEffectAnm2("placed_object.png", { Idle: [0], Arm: [1] }), "utf8"),
+      "effects/effect.png": await makePngBuffer(128, 32),
+      "effects/effect.anm2": Buffer.from(makeValidEffectAnm2("effect.png", { Play: [0, 1, 2, 3] }), "utf8"),
+    },
+  });
+
+  const validReport = await validateItemPackage(validDir);
+  assert.equal(validReport.valid, true, validReport.truncatedSummary);
+  assert.deepEqual(validReport.errors, []);
+
+  // Wrong atlas dimensions (64x32 for 4-frame effect)
+  const badAtlasDir = path.join(tmpRoot, "bad-atlas");
+  await writeItemPackage(badAtlasDir, {
+    spec: makeValidSpec({
+      itemId: "bad_atlas",
+      name: "Bad Atlas",
+      effectAssets: [{ id: "effect", atlas: "effects/effect.png", anm2: "effects/effect.anm2" }],
+    }),
+    xml: '<passive id="bad_atlas" name="Bad Atlas" description="Radiates warm light" quality="3" gfx="custom/bad_atlas.png" />\n',
+    lua: 'return { id = "bad_atlas", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "effects/effect.png": await makePngBuffer(64, 32),
+      "effects/effect.anm2": makeValidEffectAnm2("effect.png", { Play: [0, 1, 2, 3] }),
+    },
+  });
+  const badAtlasReport = await validateItemPackage(badAtlasDir);
+  assert.equal(badAtlasReport.valid, false);
+  assert.ok(badAtlasReport.errors.some((e) => e.code === "EFFECT_ATLAS_INVALID_DIMENSIONS"));
+
+  // Out-of-bounds crop in ANM2
+  const badCropDir = path.join(tmpRoot, "bad-crop");
+  await writeItemPackage(badCropDir, {
+    spec: makeValidSpec({
+      itemId: "bad_crop",
+      name: "Bad Crop",
+      effectAssets: [{ id: "placed_object", atlas: "effects/placed_object.png", anm2: "effects/placed_object.anm2" }],
+    }),
+    xml: '<passive id="bad_crop" name="Bad Crop" description="Radiates warm light" quality="3" gfx="custom/bad_crop.png" />\n',
+    lua: 'return { id = "bad_crop", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "effects/placed_object.png": await makePngBuffer(64, 32),
+      "effects/placed_object.anm2": makeValidEffectAnm2("placed_object.png", { Idle: [0], Arm: [2] }),
+    },
+  });
+  const badCropReport = await validateItemPackage(badCropDir);
+  assert.equal(badCropReport.valid, false);
+  assert.ok(badCropReport.errors.some((e) => e.code === "EFFECT_ANM2_INVALID_CROP"));
+
+  // Wrong spritesheet path (effects/projectile.png instead of adjacent projectile.png) and wrong clip name
+  const badSheetDir = path.join(tmpRoot, "bad-sheet");
+  await writeItemPackage(badSheetDir, {
+    spec: makeValidSpec({
+      itemId: "bad_sheet",
+      name: "Bad Sheet",
+      effectAssets: [{ id: "projectile", atlas: "effects/projectile.png", anm2: "effects/projectile.anm2" }],
+    }),
+    xml: '<passive id="bad_sheet" name="Bad Sheet" description="Radiates warm light" quality="3" gfx="custom/bad_sheet.png" />\n',
+    lua: 'return { id = "bad_sheet", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "effects/projectile.png": await makePngBuffer(32, 32),
+      "effects/projectile.anm2": makeValidEffectAnm2("effects/projectile.png", { Idle: [0] }),
+    },
+  });
+  const badSheetReport = await validateItemPackage(badSheetDir);
+  assert.equal(badSheetReport.valid, false);
+  assert.ok(badSheetReport.errors.some((e) => e.code === "EFFECT_ANM2_INVALID_SHEET"));
+
+  const badClipDir = path.join(tmpRoot, "bad-clip");
+  await writeItemPackage(badClipDir, {
+    spec: makeValidSpec({
+      itemId: "bad_clip",
+      name: "Bad Clip",
+      effectAssets: [{ id: "projectile", atlas: "effects/projectile.png", anm2: "effects/projectile.anm2" }],
+    }),
+    xml: '<passive id="bad_clip" name="Bad Clip" description="Radiates warm light" quality="3" gfx="custom/bad_clip.png" />\n',
+    lua: 'return { id = "bad_clip", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "effects/projectile.png": await makePngBuffer(32, 32),
+      "effects/projectile.anm2": makeValidEffectAnm2("projectile.png", { RegularTear6: [0] }),
+    },
+  });
+  const badClipReport = await validateItemPackage(badClipDir);
+  assert.equal(badClipReport.valid, false);
+  assert.ok(badClipReport.errors.some((e) => e.code === "EFFECT_ANM2_INVALID_ANIMATIONS"));
+});

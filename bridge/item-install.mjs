@@ -5,7 +5,7 @@ import {
   mergeCustomItemsXml, readInstalledCustomItemDescriptors, syncCustomCollectiblesToMod,
 } from "./custom-items-manifest.mjs";
 import {
-  assertValidItemId, buildPackageSyncEntries, getDeclaredTearAssetPaths,
+  assertValidItemId, buildPackageSyncEntries, getDeclaredEffectAssetPaths, getDeclaredTearAssetPaths,
   OPTIONAL_TEAR_FILES, packageSyncTargets,
 } from "./item-package.mjs";
 import { detectIsaacProcesses } from "./isaac-session.mjs";
@@ -103,9 +103,11 @@ export async function uninstallChatItem({ itemId, targetModDir }, detect = detec
 
     const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
     if (manifest.itemId !== itemId) throw new Error("The installed item manifest does not match.");
-    const allowed = new Set([...OPTIONAL_TEAR_FILES, ...getDeclaredTearAssetPaths(item.spec)]);
-    const tears = manifest.files.map((file) => file.path).filter((file) => allowed.has(file));
-    const files = packageSyncTargets(itemId, tears, dir).map((entry) => entry.targetRelative);
+    const allowed = new Set([
+      ...OPTIONAL_TEAR_FILES, ...getDeclaredTearAssetPaths(item.spec), ...getDeclaredEffectAssetPaths(item.spec),
+    ]);
+    const assets = manifest.files.map((file) => file.path).filter((file) => allowed.has(file));
+    const files = packageSyncTargets(itemId, assets, dir, item.spec).map((entry) => entry.targetRelative);
     await checkPaths(root, files);
 
     const registryPath = path.join(root, registry);

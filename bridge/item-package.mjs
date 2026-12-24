@@ -206,6 +206,8 @@ export function assertValidItemSpec(spec) {
   if (spec.cacheFlags !== undefined) {
     assertNonEmptyStringArray(spec.cacheFlags, "spec.cacheFlags");
   }
+  getDeclaredEffectAssetPaths(spec);
+
   if (spec.tearAssets !== undefined) {
     if (!isPlainObject(spec.tearAssets)) {
       throw new ItemPackageError("INVALID_SPEC", "spec.tearAssets must be an object when provided");
@@ -286,6 +288,34 @@ export function getDeclaredTearAssetPaths(spec) {
   return paths;
 }
 
+// Fixed, single-row 32px grids from the v1 package contract.
+export const EFFECT_CLIPS = Object.freeze({
+  projectile: { Idle: [0] },
+  placed_object: { Idle: [0], Arm: [1] },
+  effect: { Play: [0, 1, 2, 3] },
+});
+
+export function getDeclaredEffectAssetPaths(spec) {
+  if (spec?.effectAssets === undefined) return [];
+  if (!Array.isArray(spec.effectAssets)) {
+    throw new ItemPackageError("INVALID_SPEC", "spec.effectAssets must be an array");
+  }
+  const paths = [];
+  const tears = new Set(getDeclaredTearAssetPaths(spec).map((file) => file.toLowerCase()));
+  for (const asset of spec.effectAssets) {
+    if (!isPlainObject(asset) || typeof asset.id !== "string" || !Object.hasOwn(EFFECT_CLIPS, asset.id) ||
+        Object.keys(asset).length !== 3 || asset.atlas !== `effects/${asset.id}.png` ||
+        asset.anm2 !== `effects/${asset.id}.anm2`) {
+      throw new ItemPackageError("INVALID_SPEC", "Invalid spec.effectAssets entry. Expected a supported id and matching effects/{id}.png and effects/{id}.anm2 paths.");
+    }
+    if (paths.includes(asset.atlas) || tears.has(asset.atlas) || tears.has(asset.anm2)) {
+      throw new ItemPackageError("INVALID_SPEC", `Duplicate asset paths for ${asset.id}`);
+    }
+    paths.push(asset.atlas, asset.anm2);
+  }
+  return paths;
+}
+
 async function readSpecFromDir(resolvedDir) {
   const specPath = path.join(resolvedDir, PACKAGE_FILES.SPEC);
   let raw;
@@ -313,7 +343,7 @@ async function readSpecFromDir(resolvedDir) {
 }
 
 async function resolveDeclaredPackageFiles(resolvedDir, spec) {
-  const fileSet = new Set(REQUIRED_PACKAGE_FILES);
+  const fileSet = new Set([...REQUIRED_PACKAGE_FILES, ...getDeclaredEffectAssetPaths(spec)]);
   const explicitTearPaths = getDeclaredTearAssetPaths(spec);
   for (const tearPath of explicitTearPaths) {
     const resolved = path.resolve(resolvedDir, tearPath);
@@ -387,9 +417,10 @@ function normalizeExtraFiles(extraFiles, spec) {
   if (extraFiles === undefined || extraFiles === null) {
     return [];
   }
-  const allowedTearPaths = new Set([
+  const allowedAssetPaths = new Set([
     ...OPTIONAL_TEAR_FILES,
     ...getDeclaredTearAssetPaths(spec),
+    ...getDeclaredEffectAssetPaths(spec),
   ]);
 
   let entries;
@@ -416,10 +447,10 @@ function normalizeExtraFiles(extraFiles, spec) {
         `extraFiles cannot overwrite core package file ${JSON.stringify(safePath)}`,
       );
     }
-    if (!allowedTearPaths.has(safePath)) {
+    if (!allowedAssetPaths.has(safePath)) {
       throw new ItemPackageError(
         "INVALID_EXTRA_FILE",
-        `Undeclared extra file ${JSON.stringify(safePath)}: declare tear assets in spec.tearAssets or use tear.png / tear.anm2`,
+        `Undeclared extra file ${JSON.stringify(safePath)}: declare assets in spec.effectAssets or spec.tearAssets or use tear.png / tear.anm2`,
         { path: safePath },
       );
     }
@@ -541,7 +572,8 @@ export async function readItemPackage(packageDir) {
   ]);
 
   const iconPath = path.join(resolvedDir, PACKAGE_FILES.ICON);
-  const tearAssets = computedManifest.files
+  const effectPaths = new Set(getDeclaredEffectAssetPaths(spec));
+  const assets = computedManifest.files
     .filter((entry) => !CORE_FILE_SET.has(entry.path))
     .map((entry) => ({
       path: entry.path,
@@ -571,7 +603,8 @@ export async function readItemPackage(packageDir) {
     xml,
     lua,
     iconPath,
-    tearAssets,
+    tearAssets: assets.filter((entry) => !effectPaths.has(entry.path)),
+    effectAssets: assets.filter((entry) => effectPaths.has(entry.path)),
     manifest,
     computedManifest,
     manifestMatches,
@@ -619,11 +652,11 @@ export async function buildPackageSyncEntries(packageDir) {
     });
   }
 
-  const entries = packageSyncTargets(itemId, declaredFiles, resolvedDir);
+  const entries = packageSyncTargets(itemId, declaredFiles, resolvedDir, spec);
   return validatePackageSyncEntries(entries, resolvedDir);
 }
 
-export function packageSyncTargets(itemId, declaredFiles, resolvedDir) {
+export function packageSyncTargets(itemId, declaredFiles, resolvedDir, spec) {
   assertValidItemId(itemId);
   const manifestSource = path.join(resolvedDir, PACKAGE_FILES.MANIFEST);
   const rawEntries = [
@@ -654,12 +687,15 @@ export function packageSyncTargets(itemId, declaredFiles, resolvedDir) {
     },
   ];
 
-  const tearFiles = declaredFiles.filter((relPath) => !CORE_FILE_SET.has(relPath));
-  for (const tearRelPath of tearFiles) {
-    const safeTearPath = normalizeSafeRelativePath(tearRelPath, "tear asset path");
+  const effects = new Set(getDeclaredEffectAssetPaths(spec));
+  for (const file of declaredFiles) {
+    if (CORE_FILE_SET.has(file)) continue;
+    const asset = normalizeSafeRelativePath(file, "asset path");
     rawEntries.push({
-      sourcePath: path.resolve(resolvedDir, safeTearPath),
-      targetRelative: `resources/gfx/tears/custom/${itemId}/${safeTearPath}`,
+      sourcePath: path.resolve(resolvedDir, asset),
+      targetRelative: effects.has(asset)
+        ? `resources/gfx/effects/custom/${itemId}/${path.posix.basename(asset)}`
+        : `resources/gfx/tears/custom/${itemId}/${asset}`,
       kind: "art",
     });
   }

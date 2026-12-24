@@ -4,6 +4,8 @@ import sharp from "sharp";
 import { LuaFactory } from "wasmoon";
 import {
   computePackageManifest,
+  EFFECT_CLIPS,
+  getDeclaredEffectAssetPaths,
   isPathInside,
   ITEM_ID_PATTERN,
   MAX_TEXT_UTF8_BYTES,
@@ -106,6 +108,7 @@ const ALLOWED_SPEC_KEYS = new Set([
   "maxCharges",
   "cacheFlags",
   "tearAssets",
+  "effectAssets",
 ]);
 const ALLOWED_TEST_SCENARIO_KEYS = new Set(["setup", "action", "expected", "continueCheck"]);
 const ALLOWED_TEAR_ASSET_KEYS = new Set(["atlas", "anm2"]);
@@ -889,6 +892,78 @@ function validateTearAnm2Xml(anm2Source, relPath) {
   return errors;
 }
 
+function validateEffectAnm2Xml(source, asset, clips) {
+  const fail = (code, message) => [{ check: "images", code, message: `${asset.anm2}: ${message}` }];
+  const parsed = parseXmlDocument(source);
+  if (!parsed.ok) return fail("EFFECT_ANM2_MALFORMED", parsed.error);
+  const { root } = parsed;
+  if (root.tag !== "AnimatedActor") return fail("EFFECT_ANM2_INVALID_ROOT", "Expected <AnimatedActor>");
+
+  function single(parent, tag) {
+    const children = parent?.children.filter((node) => node.tag === tag);
+    return children?.length === 1 ? children[0] : null;
+  }
+
+  const content = single(root, "Content");
+  const sheet = single(single(content, "Spritesheets"), "Spritesheet");
+  const layer = single(single(content, "Layers"), "Layer");
+  if (sheet?.attrs.Path !== path.posix.basename(asset.atlas) || sheet.attrs.Id !== "0" ||
+      layer?.attrs.Id !== "0" || layer.attrs.SpritesheetId !== "0") {
+    return fail("EFFECT_ANM2_INVALID_SHEET", "Expected one layer referencing the adjacent atlas");
+  }
+
+  const animations = single(root, "Animations");
+  const names = Object.keys(clips);
+  if (animations?.attrs.DefaultAnimation !== names[0] || animations.children.length !== names.length) {
+    return fail("EFFECT_ANM2_INVALID_ANIMATIONS", `Expected ${names.join(", ")} with default ${names[0]}`);
+  }
+  for (const [name, indices] of Object.entries(clips)) {
+    const clip = animations.children.find((node) => node.tag === "Animation" && node.attrs.Name === name);
+    const track = single(single(clip, "LayerAnimations"), "LayerAnimation");
+    if (track?.attrs.LayerId !== "0" || track.children.length !== indices.length) {
+      return fail("EFFECT_ANM2_INVALID_ANIMATIONS", `Expected ${name} with ${indices.length} layer frame(s)`);
+    }
+    for (const [index, frame] of track.children.entries()) {
+      const { XCrop, YCrop, Width, Height } = frame.attrs;
+      if (frame.tag !== "Frame" || XCrop !== String(indices[index] * 32) || YCrop !== "0" ||
+          Width !== "32" || Height !== "32") {
+        return fail("EFFECT_ANM2_INVALID_CROP", `${name} frame ${index} must crop atlas cell ${indices[index]}`);
+      }
+    }
+  }
+  return [];
+}
+
+async function validateEffectImages(dir, spec) {
+  try {
+    getDeclaredEffectAssetPaths(spec);
+  } catch (error) {
+    return [{ check: "images", code: "EFFECT_ASSETS_INVALID", message: error.message }];
+  }
+  const errors = [];
+  for (const asset of spec?.effectAssets ?? []) {
+    const clips = EFFECT_CLIPS[asset.id];
+    const atlas = await inspectPngDimensions(path.join(dir, asset.atlas), {
+      expectedWidth: Object.values(clips).flat().length * 32,
+      expectedHeight: 32,
+      label: asset.atlas,
+      codePrefix: "EFFECT_ATLAS",
+    });
+    errors.push(...atlas.errors);
+    try {
+      const source = await readFile(path.join(dir, asset.anm2), "utf8");
+      errors.push(...validateEffectAnm2Xml(source, asset, clips));
+    } catch (error) {
+      errors.push({
+        check: "images",
+        code: error.code === "ENOENT" ? "EFFECT_ANM2_MISSING" : "EFFECT_ANM2_READ_ERROR",
+        message: `Failed to read ${asset.anm2}: ${error.message}`,
+      });
+    }
+  }
+  return errors;
+}
+
 async function inspectPngDimensions(filePath, { expectedWidth, expectedHeight, label, codePrefix }) {
   const errors = [];
   if (!(await fileExists(filePath))) {
@@ -946,6 +1021,7 @@ export async function validatePackageImages(packageDir, spec = null) {
     codePrefix: "ICON",
   });
   errors.push(...iconCheck.errors);
+  errors.push(...await validateEffectImages(resolvedDir, spec));
 
   const hasDeclaredTearAssets = Boolean(
     isPlainObject(spec?.tearAssets) &&
@@ -1230,6 +1306,12 @@ export function validateItemSpec(spec) {
 
   if (spec.cacheFlags !== undefined) {
     validateStringArrayField(spec.cacheFlags, "spec.cacheFlags", errors);
+  }
+
+  try {
+    getDeclaredEffectAssetPaths(spec);
+  } catch (error) {
+    errors.push({ check: "spec", code: "SPEC_INVALID_FIELD", message: error.message });
   }
 
   if (spec.tearAssets !== undefined) {
@@ -1663,7 +1745,7 @@ export async function validateItemPackage(packageDir, options = {}) {
     });
   }
 
-  // 7. Image & tear asset checks
+  // 7. Image and animation checks
   const imageResult = await validatePackageImages(resolvedDir, spec);
   errors.push(...imageResult.errors);
   warnings.push(...imageResult.warnings);

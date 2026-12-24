@@ -139,6 +139,38 @@
       "uniqueItems": true,
       "description": "Optional items.xml cache flags (e.g. damage, firedelay, speed)."
     },
+    "effectAssets": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "atlas", "anm2"],
+        "properties": {
+          "id": { "enum": ["projectile", "placed_object", "effect"] },
+          "atlas": { "type": "string" },
+          "anm2": { "type": "string" }
+        },
+        "oneOf": [
+          { "properties": {
+            "id": { "const": "projectile" },
+            "atlas": { "const": "effects/projectile.png" },
+            "anm2": { "const": "effects/projectile.anm2" }
+          } },
+          { "properties": {
+            "id": { "const": "placed_object" },
+            "atlas": { "const": "effects/placed_object.png" },
+            "anm2": { "const": "effects/placed_object.anm2" }
+          } },
+          { "properties": {
+            "id": { "const": "effect" },
+            "atlas": { "const": "effects/effect.png" },
+            "anm2": { "const": "effects/effect.anm2" }
+          } }
+        ]
+      }
+    },
     "tearAssets": {
       "type": "object",
       "additionalProperties": false,

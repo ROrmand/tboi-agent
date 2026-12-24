@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/pr
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import sharp from "sharp";
 import { installChatItem, uninstallChatItem } from "./item-install.mjs";
 import { detectIsaacProcesses } from "./isaac-session.mjs";
 import { readItemPackage, writeItemPackage } from "./item-package.mjs";
@@ -101,4 +102,61 @@ test("chat rechecks Isaac before writing and refuses to discard unexpected regis
   assert.equal((await uninstallChatItem(args, closed)).removed, false);
   assert.equal(await readFile(registry, "utf8"), changed);
   await readFile(path.join(args.targetModDir, "custom_items/ember_charm/item.lua"));
+});
+
+test("chat installs effectAssets beside each other and uninstalls owned files only", async (t) => {
+  const args = await fixture(t);
+  const pkg = await readItemPackage(args.packageDir);
+  const effectPkgDir = path.join(args.packageDir, "../effect_item");
+  const iconBuffer = await readFile(path.join(sample, "icon.png"));
+  const placedAtlas = await sharp({
+    create: { width: 64, height: 32, channels: 4, background: { r: 90, g: 190, b: 250, alpha: 1 } },
+  }).png().toBuffer();
+  const placedAnm2 = Buffer.from(
+    `<AnimatedActor>\n` +
+    `  <Info Fps="30" />\n` +
+    `  <Content><Spritesheets><Spritesheet Path="placed_object.png" Id="0" /></Spritesheets><Layers><Layer Name="Effect" Id="0" SpritesheetId="0" /></Layers></Content>\n` +
+    `  <Animations DefaultAnimation="Idle">\n` +
+    `    <Animation Name="Idle" FrameNum="1" Loop="true"><LayerAnimations><LayerAnimation LayerId="0" Visible="true"><Frame XCrop="0" YCrop="0" Width="32" Height="32" Delay="1" /></LayerAnimation></LayerAnimations></Animation>\n` +
+    `    <Animation Name="Arm" FrameNum="1" Loop="false"><LayerAnimations><LayerAnimation LayerId="0" Visible="true"><Frame XCrop="32" YCrop="0" Width="32" Height="32" Delay="1" /></LayerAnimation></LayerAnimations></Animation>\n` +
+    `  </Animations>\n` +
+    `</AnimatedActor>\n`,
+    "utf8",
+  );
+
+  await writeItemPackage(effectPkgDir, {
+    spec: {
+      ...pkg.spec,
+      itemId: "charge_pad",
+      name: "Charge Pad",
+      effectAssets: [{ id: "placed_object", atlas: "effects/placed_object.png", anm2: "effects/placed_object.anm2" }],
+    },
+    xml: pkg.xml.replaceAll("ember_charm", "charge_pad").replaceAll("Ember Charm", "Charge Pad"),
+    lua: pkg.lua.replaceAll("ember_charm", "charge_pad"),
+    iconBuffer,
+    extraFiles: {
+      "effects/placed_object.png": placedAtlas,
+      "effects/placed_object.anm2": placedAnm2,
+    },
+  });
+
+  const installed = await installChatItem({ targetModDir: args.targetModDir, packageDir: effectPkgDir }, closed);
+  assert.ok(installed.installed, installed.message);
+
+  const file = (name) => path.join(args.targetModDir, name);
+  assert.deepEqual(await readFile(file("resources/gfx/effects/custom/charge_pad/placed_object.png")), placedAtlas);
+  assert.deepEqual(await readFile(file("resources/gfx/effects/custom/charge_pad/placed_object.anm2")), placedAnm2);
+
+  await writeFile(file("resources/gfx/effects/custom/charge_pad/keep.png"), "keep");
+  await mkdir(file("resources/gfx/effects/custom/other_item"), { recursive: true });
+  await writeFile(file("resources/gfx/effects/custom/other_item/placed_object.png"), "other");
+
+  const removed = await uninstallChatItem({ itemId: "charge_pad", targetModDir: args.targetModDir }, closed);
+  assert.ok(removed.removed, removed.message);
+  await assert.rejects(readFile(file("resources/gfx/effects/custom/charge_pad/placed_object.png")), { code: "ENOENT" });
+  await assert.rejects(readFile(file("resources/gfx/effects/custom/charge_pad/placed_object.anm2")), { code: "ENOENT" });
+  await assert.rejects(readFile(file("resources/gfx/items/collectibles/custom/charge_pad.png")), { code: "ENOENT" });
+  await assert.rejects(readFile(file("custom_items/charge_pad/item.lua")), { code: "ENOENT" });
+  assert.equal(await readFile(file("resources/gfx/effects/custom/charge_pad/keep.png"), "utf8"), "keep");
+  assert.equal(await readFile(file("resources/gfx/effects/custom/other_item/placed_object.png"), "utf8"), "other");
 });

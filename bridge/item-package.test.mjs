@@ -91,6 +91,8 @@ test("item-spec.schema.json declares Draft 2020-12 and all Section 5.3 fields", 
   assert.ok(schema.properties.maxCharges);
   assert.ok(schema.properties.cacheFlags);
   assert.ok(schema.properties.tearAssets);
+  assert.ok(schema.properties.effectAssets);
+  assert.equal(schema.properties.effectAssets.maxItems, 3);
 });
 
 test("sample ember-charm package reads cleanly, matches manifest hashes, has 32x32 PNG icon, and valid Lua module", async () => {
@@ -365,4 +367,147 @@ test("path traversal and unsafe itemId / sync targets are strictly rejected", as
 
   // computeBufferHash sanity check
   assert.equal(computeBufferHash(Buffer.from("abc", "utf8")), computeBufferHash("abc"));
+});
+
+function buildValidEffectAnm2(atlasName, clips) {
+  const names = Object.keys(clips);
+  const animations = names.map((name) => {
+    const frames = clips[name]
+      .map((cell) => `          <Frame XPosition="0" YPosition="0" XPivot="16" YPivot="16" XCrop="${cell * 32}" YCrop="0" Width="32" Height="32" XScale="100" YScale="100" Delay="1" />`)
+      .join("\n");
+    return (
+      `    <Animation Name="${name}" FrameNum="${clips[name].length}" Loop="true">\n` +
+      `      <RootAnimation><Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${clips[name].length}" /></RootAnimation>\n` +
+      `      <LayerAnimations>\n` +
+      `        <LayerAnimation LayerId="0" Visible="true">\n` +
+      `${frames}\n` +
+      `        </LayerAnimation>\n` +
+      `      </LayerAnimations>\n` +
+      `      <NullAnimations />\n` +
+      `      <Triggers />\n` +
+      `    </Animation>`
+    );
+  }).join("\n");
+  return (
+    `<AnimatedActor>\n` +
+    `  <Info Fps="30" />\n` +
+    `  <Content>\n` +
+    `    <Spritesheets><Spritesheet Path="${atlasName}" Id="0" /></Spritesheets>\n` +
+    `    <Layers><Layer Name="Effect" Id="0" SpritesheetId="0" /></Layers>\n` +
+    `    <Nulls />\n` +
+    `    <Events />\n` +
+    `  </Content>\n` +
+    `  <Animations DefaultAnimation="${names[0]}">\n` +
+    `${animations}\n` +
+    `  </Animations>\n` +
+    `</AnimatedActor>\n`
+  );
+}
+
+test("effectAssets round-trip with buffer extraFiles, coexist with tears, and map to effects gfx root", async (t) => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "item-pkg-effect-"));
+  t.after(() => rm(tmpDir, { recursive: true, force: true }));
+
+  const pkgDir = path.join(tmpDir, "spark_trap");
+  const iconBuffer = await makeTestIconBuffer();
+  const tearBuffer = await makeTestIconBuffer({ r: 100, g: 200, b: 255, alpha: 1 });
+  const tearAnm2 = "<AnimatedActor />\n";
+  const placedAtlas = await sharp({
+    create: { width: 64, height: 32, channels: 4, background: { r: 240, g: 140, b: 20, alpha: 1 } },
+  }).png().toBuffer();
+  const effectAtlas = await sharp({
+    create: { width: 128, height: 32, channels: 4, background: { r: 255, g: 60, b: 80, alpha: 1 } },
+  }).png().toBuffer();
+  const placedAnm2 = Buffer.from(buildValidEffectAnm2("placed_object.png", { Idle: [0], Arm: [1] }), "utf8");
+  const effectAnm2 = Buffer.from(buildValidEffectAnm2("effect.png", { Play: [0, 1, 2, 3] }), "utf8");
+
+  const spec = makeSampleSpec({
+    itemId: "spark_trap",
+    name: "Spark Trap",
+    hasCustomTears: true,
+    callbacksNeeded: ["MC_EVALUATE_CACHE", "MC_POST_FIRE_TEAR"],
+    tearAssets: { atlas: "tear.png", anm2: "tear.anm2" },
+    effectAssets: [
+      { id: "placed_object", atlas: "effects/placed_object.png", anm2: "effects/placed_object.anm2" },
+      { id: "effect", atlas: "effects/effect.png", anm2: "effects/effect.anm2" },
+    ],
+  });
+
+  await writeItemPackage(pkgDir, {
+    spec,
+    xml: '<passive id="spark_trap" name="Spark Trap" description="Small spark of strength" quality="2" cache="damage" gfx="custom/spark_trap.png" />\n',
+    lua: 'return { id = "spark_trap", register = function() end }\n',
+    iconBuffer,
+    extraFiles: {
+      "tear.png": tearBuffer,
+      "tear.anm2": tearAnm2,
+      "effects/placed_object.png": placedAtlas,
+      "effects/placed_object.anm2": placedAnm2,
+      "effects/effect.png": effectAtlas,
+      "effects/effect.anm2": effectAnm2,
+    },
+  });
+
+  const pkg = await readItemPackage(pkgDir);
+  assert.equal(pkg.manifestMatches, true);
+  assert.deepEqual(pkg.tearAssets.map((entry) => entry.path), ["tear.anm2", "tear.png"]);
+  assert.deepEqual(
+    pkg.effectAssets.map((entry) => entry.path),
+    [
+      "effects/effect.anm2",
+      "effects/effect.png",
+      "effects/placed_object.anm2",
+      "effects/placed_object.png",
+    ],
+  );
+
+  const syncEntries = await buildPackageSyncEntries(pkgDir);
+  assert.deepEqual(
+    syncEntries.map((entry) => ({ targetRelative: entry.targetRelative, kind: entry.kind })),
+    [
+      { targetRelative: "custom_items/spark_trap/item.lua", kind: "lua" },
+      { targetRelative: "custom_items/spark_trap/item.xml", kind: "xml" },
+      { targetRelative: "custom_items/spark_trap/spec.json", kind: "xml" },
+      { targetRelative: "custom_items/spark_trap/manifest.json", kind: "xml" },
+      { targetRelative: "resources/gfx/items/collectibles/custom/spark_trap.png", kind: "art" },
+      { targetRelative: "resources/gfx/effects/custom/spark_trap/effect.anm2", kind: "art" },
+      { targetRelative: "resources/gfx/effects/custom/spark_trap/effect.png", kind: "art" },
+      { targetRelative: "resources/gfx/effects/custom/spark_trap/placed_object.anm2", kind: "art" },
+      { targetRelative: "resources/gfx/effects/custom/spark_trap/placed_object.png", kind: "art" },
+      { targetRelative: "resources/gfx/tears/custom/spark_trap/tear.anm2", kind: "art" },
+      { targetRelative: "resources/gfx/tears/custom/spark_trap/tear.png", kind: "art" },
+    ],
+  );
+
+  assert.throws(
+    () => assertValidItemSpec(makeSampleSpec({
+      effectAssets: [{ id: "unknown_class", atlas: "effects/unknown_class.png", anm2: "effects/unknown_class.anm2" }],
+    })),
+    /Invalid spec\.effectAssets entry/,
+  );
+  assert.throws(
+    () => assertValidItemSpec(makeSampleSpec({
+      effectAssets: [{ id: "effect", atlas: "effects/wrong.png", anm2: "effects/effect.anm2" }],
+    })),
+    /Invalid spec\.effectAssets entry/,
+  );
+  assert.throws(
+    () => assertValidItemSpec(makeSampleSpec({
+      effectAssets: [
+        { id: "projectile", atlas: "effects/projectile.png", anm2: "effects/projectile.anm2" },
+        { id: "projectile", atlas: "effects/projectile.png", anm2: "effects/projectile.anm2" },
+      ],
+    })),
+    /Duplicate asset paths/,
+  );
+  await assert.rejects(
+    () => writeItemPackage(path.join(tmpDir, "undeclared"), {
+      spec: makeSampleSpec(),
+      xml: '<passive id="test_charm" name="Test Charm" description="Small spark of strength" quality="2" gfx="custom/test_charm.png" />\n',
+      lua: 'return { id = "test_charm", register = function() end }\n',
+      iconBuffer,
+      extraFiles: { "effects/effect.png": effectAtlas },
+    }),
+    /Undeclared extra file/,
+  );
 });
