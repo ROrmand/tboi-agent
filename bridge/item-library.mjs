@@ -1,3 +1,4 @@
+import { chat, createConversationStore, checkConversationId } from "./item-conversations.mjs";
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -25,22 +26,6 @@ async function entries(dir) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
-}
-
-function chat(messages) {
-  if (!Array.isArray(messages)) throw new Error("Invalid messages");
-  return messages.map(({ role, content, references }) => {
-    if (!["user", "assistant"].includes(role) || typeof content !== "string") {
-      throw new Error("Invalid chat message");
-    }
-    if (references === undefined) return { role, content };
-    if (role !== "user" || !Array.isArray(references) || references.length > 4 ||
-        references.some(url => typeof url !== "string" || url.length > 262144 ||
-          !/^data:image\/webp;base64,[a-zA-Z0-9+/]+={0,2}$/.test(url))) {
-      throw new Error("Invalid picture preview");
-    }
-    return { role, content, references };
-  });
 }
 
 export function createItemLibrary({ rootDir }) {
@@ -101,9 +86,11 @@ export function createItemLibrary({ rootDir }) {
     if (previous) await rm(previous.packageDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  async function put({ itemId, packageDir, messages, intent = "", installed = false }, updatedAt) {
+  async function put({ itemId, packageDir, messages, intent = "", installed = false, conversationId }, updatedAt) {
     const previous = await get(itemId);
     if (typeof installed !== "boolean") throw new Error("Invalid installed flag");
+    conversationId ??= previous?.conversationId;
+    if (conversationId != null) checkConversationId(conversationId);
     const source = path.resolve(root, packageDir);
     await checkPath(root, source);
     const generation = randomUUID();
@@ -118,7 +105,7 @@ export function createItemLibrary({ rootDir }) {
           return true;
         },
       });
-      const { spec, iconPath, manifestMatches } = await readItemPackage(destination);
+      const { spec, iconPath, manifestMatches, tearAssets } = await readItemPackage(destination);
       assertValidItemSpec(spec);
       if (spec.itemId !== itemId) throw new Error("Package itemId mismatch");
       if (!manifestMatches) throw new ItemPackageError("INVALID_MANIFEST", "Package manifest mismatch");
@@ -126,10 +113,14 @@ export function createItemLibrary({ rootDir }) {
       const effectPreviews = await Promise.all((spec.effectAssets ?? []).map(async ({ id, atlas }) => ({
         id, dataUrl: `data:image/png;base64,${(await readFile(path.join(destination, atlas))).toString("base64")}`,
       })));
+      const tear = tearAssets.find(asset => asset.path === (spec.tearAssets?.atlas ?? "tear.png"));
       const record = {
         itemId, name, description, quality, itemType, updatedAt: updatedAt ?? new Date().toISOString(),
         iconDataUrl: `data:image/png;base64,${(await readFile(iconPath)).toString("base64")}`,
         intent, messages: chat(messages), installed,
+        ...(conversationId && { conversationId }),
+        ...(!installed && (previous?.installed || previous?.previouslyInstalled) && { previouslyInstalled: true }),
+        ...(tear && { tearDataUrl: "data:image/png;base64," + (await readFile(path.join(destination, tear.path))).toString("base64") }),
         ...(effectPreviews.length && { effectPreviews }),
       };
       await publish({ ...record, generation }, previous);
@@ -179,6 +170,7 @@ export function createItemLibrary({ rootDir }) {
   }
 
   return {
+    conversations: createConversationStore(root),
     migrate: () => run(migrate),
     get: (id) => run(() => get(id)),
     put: (input) => run(() => put(input)),

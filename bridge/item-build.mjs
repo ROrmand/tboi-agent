@@ -48,16 +48,22 @@ function checkIntent(intent) {
 }
 
 // Keep model-owned callback, API and test declarations, including on repairs.
-function chatProvider(itemId, intent, modelClient) {
+function chatProvider(itemId, intent, modelClient, rejected, onRejected) {
   const model = createAuthorProvider({
-    mode: "model", modelClient, maxInputChars: 16000, includeRepairInput: true,
+    mode: "model", modelClient, maxInputChars: 16000, includeRepairInput: true, localXml: true,
     preserveNotes: intent.effect === "custom",
   });
   const generate = async (method, request) => {
     const { spec, lua } = await model[method](request);
-    spec.itemId = itemId;
-    // File declarations come exclusively from the packer, including on repairs.
+    // The response schema requires an array even when no cache changes are needed.
+    if (Array.isArray(spec.cacheFlags)) {
+      if (!spec.cacheFlags.length) delete spec.cacheFlags;
+      else spec.cacheFlags = spec.cacheFlags.map(flag =>
+        typeof flag === "string" ? flag.replace(/^(?:CacheFlag\.)?CACHE_/i, "").toLowerCase() : flag);
+    }
     delete spec.effectAssets;
+    delete spec.tearAssets;
+    spec.itemId = itemId;
     spec.name = intent.name;
     spec.description = intent.description;
     spec.gameplaySummary = intent.gameplaySummary;
@@ -65,21 +71,24 @@ function chatProvider(itemId, intent, modelClient) {
     if (intent.itemType === "active") spec.maxCharges = intent.charges;
     if (intent.hasCustomTears) {
       spec.tearAssets = { atlas: PACKAGE_FILES.TEAR_ATLAS, anm2: PACKAGE_FILES.TEAR_ANM2 };
-    } else {
-      delete spec.tearAssets;
     }
     return { spec, xml: buildItemXmlFromSpec(spec), lua };
   };
   return {
     mode: model.mode,
-    draft: (request) => generate("draft", request),
-    repair: (request) => generate("repair", request),
+    draft: request => rejected
+      ? generate("repair", { ...request, previousDraft: { lua: rejected.lua }, truncatedErrors: rejected.errors })
+      : generate("draft", request),
+    repair(request) {
+      onRejected?.({ lua: request.previousDraft.lua, errors: request.truncatedErrors });
+      return generate("repair", request);
+    },
   };
 }
 
 export async function buildChatPackage({
   packageDir, itemId, intent, message, modelClient, artBackend = "placeholder", onProgress,
-  engineNotes = "", checkComposition = assertItemEffect, maxOutputTokens = DEFAULT_GENERATION_TOKENS,
+  rejected, onRejected, engineNotes = "", checkComposition = assertItemEffect, maxOutputTokens = DEFAULT_GENERATION_TOKENS,
 } = {}) {
   assertValidItemId(itemId);
   checkIntent(intent);
@@ -106,6 +115,14 @@ export async function buildChatPackage({
     throw new ItemAuthorError("STAGE_NOT_EMPTY", "The staging directory must be empty.");
   }
 
+  const signatures = {
+    MC_EVALUATE_CACHE: "player, cacheFlag", MC_USE_ITEM: "usedId, rng, player, flags, slot, data",
+    MC_POST_FIRE_TEAR: "tear", MC_POST_TEAR_COLLISION: "tear, collider, low",
+    MC_POST_EFFECT_INIT: "effect", MC_POST_EFFECT_RENDER: "effect, offset",
+  };
+  const handlers = intent.composition?.callbacks.map(event =>
+    `  mod:AddCallback(ModCallbacks.${event}, function(_, ${signatures[event] ?? "..."})\n    -- implement here\n  end)`
+  ).join("\n");
   const draftId = itemId;
   const revisionId = `rev-${randomInt(10 ** 13, 10 ** 14)}`;
   const { name, quality, itemType, hasCustomTears } = intent;
@@ -130,17 +147,22 @@ export async function buildChatPackage({
         buildAssetNotes(itemId, assets),
         `Define local Item with id="${itemId}". Define function Item.register(mod, collectibleId) with inline mod:AddCallback(ModCallbacks.MC_..., function(...) ... end) handlers. End with return Item.`,
         custom
-          ? (itemType === "active" ? "Guard MC_USE_ITEM with usedId == collectibleId." : "Guard passive effects with player:HasCollectible(collectibleId).")
+          ? (itemType === "active" ? "Guard MC_USE_ITEM with usedId == collectibleId. The engine manages charges automatically. Do not call AddCharge." : "Guard passive effects with player:HasCollectible(collectibleId).")
           : itemType === "active"
           ? "Check usedId against collectibleId in MC_USE_ITEM. For pulses, assign Isaac.FindInRadius(origin, radius, EntityPartition.ENEMY) to a local, iterate with ipairs and call TakeDamage on vulnerable enemies. Use positive numeric literals for radius and damage."
           : "Check player:HasCollectible(collectibleId) inside each effect callback. Apply stat bonuses directly in MC_EVALUATE_CACHE under the corresponding CacheFlag check using numeric literals.",
-        "Include spec.tags, callbacksNeeded, requiredApis as string arrays and testScenario with setup, action, expected strings.",
-        "Use spec.cacheFlags for passive cache changes, e.g. [\"flying\"] for CACHE_FLYING. Only use standard package spec fields.",
+        `Fill this module skeleton. All handlers must be siblings directly inside register. Never nest AddCallback inside a callback or if: local Item = { id = "${itemId}" }\nfunction Item.register(mod, collectibleId)\n${handlers || "  -- register callbacks here"}\nend\nreturn Item`,
+        "In spec return only tags, callbacksNeeded (bare MC_ names), requiredApis (canonical names used in Lua) as nonempty string arrays and testScenario with setup, action, expected strings, plus cacheFlags if needed. Do not copy engine notes into spec.",
+        "Use spec.cacheFlags for passive cache changes (damage for CACHE_DAMAGE, flying for CACHE_FLYING), otherwise []. Follow composition.callbacks and apis exactly. Use every declared API and sprite. Only affect owned entities.",
         hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR and call sprite:Play("RegularTear6", true) on that same sprite.` : "",
         custom ? engineNotes : "",
+        intent.composition?.callbacks.includes("MC_EVALUATE_CACHE")
+          ? "Never call EvaluateItems from MC_EVALUATE_CACHE. Example damage handler body: if cacheFlag == CacheFlag.CACHE_DAMAGE and player:HasCollectible(collectibleId) then player.Damage = player.Damage + 1 end. Adapt to requested stat and amount." : "",
+        intent.composition?.apis.includes("EntityPlayer:FireTear")
+          ? "Use player:FireTear(player.Position, Vector(0,-10), false, true, false, player, 1). Mark the player before firing to identify the tear in MC_POST_FIRE_TEAR. Use rng from MC_USE_ITEM for random variations. For each packed asset assign a local sprite and Load and Play it exactly as shown." : "",
       ].join(" "),
     },
-    provider: chatProvider(itemId, intent, modelClient),
+    provider: chatProvider(itemId, intent, modelClient, rejected, onRejected),
     maxOutputTokens,
     checkPackage: custom && checkComposition
       ? packageDir => checkComposition({ packageDir, intent })
@@ -153,10 +175,11 @@ export async function buildChatPackage({
     onProgress,
   });
   if (!result.ok) {
+    onRejected?.({ lua: result.lua, errors: result.validationReport.errors.map(e => e.message).join("\n").slice(0, 2000) });
     const issue = result.validationReport.errors.find(error => error.check === "composition");
     throw new ItemAuthorError("VALIDATION_FAILED", issue
       ? "I couldn't verify the generated behavior. " + issue.message
-      : "The generated item failed validation.", result.validationReport);
+      : "The generated item failed validation. " + result.validationReport.errors[0]?.message, result.validationReport);
   }
   return { ...result, draftId, revisionId };
 }

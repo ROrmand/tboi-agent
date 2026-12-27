@@ -179,7 +179,10 @@ test("custom tears use the packaged atlas and animation", async (t) => {
     itemType: "passive", effect: "stat_up", gameplaySummary: "Damage up.",
     charges: 0, hasCustomTears: true, artNeeds: ["pedestal", "tear"],
   });
+  const draft = await options.modelClient();
+  draft.spec.cacheFlags = ["CACHE_DAMAGE"];
   const result = await buildChatPackage(options);
+  assert.match(result.xml, /cache="damage"/);
   assert.ok(result.art.tear.atlasBuffer.length);
   assert.ok(result.art.tear.anm2Xml);
   assert.equal(result.spec.maxCharges, undefined);
@@ -202,6 +205,15 @@ test("unsupported requests fail before authoring and invalid Lua exhausts bounde
     await assert.rejects(buildChatPackage({ ...options, intent: { ...options.intent, ...change } }), { code });
   }
   assert.equal(calls, 0);
-  await assert.rejects(buildChatPackage(options), { code: "VALIDATION_FAILED" });
+  let rejected;
+  await assert.rejects(buildChatPackage({ ...options, onRejected: value => { rejected = value; } }), { code: "VALIDATION_FAILED" });
   assert.equal(calls, 3);
+  const result = await buildChatPackage({ ...options, rejected, packageDir: options.packageDir + "-retry",
+    modelClient(request) {
+      assert.equal(request.kind, "repair");
+      assert.equal(request.previousDraft.lua, "function broken(");
+      assert.ok(request.truncatedErrors);
+      return draft;
+    } });
+  assert.ok(result.ok);
 });

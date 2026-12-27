@@ -39,7 +39,9 @@ See the [complete human walkthrough](docs/SETUP.md), including manual setup, or 
 
 ## Desktop item chat (source checkout)
 
-With Isaac closed, run `npm run workbench`. Describe a new active or passive item, optionally attach a reference picture, and send. Try “Throw a flask that poisons enemies and heals me if I stand in the splash.” The workbench checks the proposed engine operations, generates Lua and art, and attempts installation automatically. Follow up in the same conversation to revise the item.
+With Isaac closed, run `npm run workbench`. Ask a question to brainstorm, or describe a new active or passive item and optionally attach a reference picture. Try “Throw a flask that poisons enemies and heals me if I stand in the splash.” The workbench checks the proposed engine operations and saves the generated Lua and art locally. Follow up in the same conversation to revise the item, including after a failed attempt.
+
+Use **Design**, **Artwork**, or **Animations** to review the saved package. Choose **Install** or type “Install package” with Isaac closed to apply it to the mod. A later revision stays local until you install it.
 
 Chat explains any approximation. Static checks cannot guarantee correct behavior or balance. The source checkout includes playtesting instructions in `docs/CUSTOM_MECHANICS.md`. The release ZIP omits the desktop workbench.
 

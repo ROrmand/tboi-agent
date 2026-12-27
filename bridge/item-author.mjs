@@ -469,9 +469,9 @@ function buildBoundedModelInput(normalizedInput, maxInputChars, preserveNotes) {
   return { notes, refinement, ...input };
 }
 
-function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_CHARS) {
+function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_CHARS, localXml) {
   const text = [
-    "Author a Binding of Isaac: Repentance+ custom item package as strict JSON with keys: spec, xml, lua.",
+    `Author a Binding of Isaac: Repentance+ custom item package as strict JSON with keys: ${localXml ? "spec, lua" : "spec, xml, lua"}.`,
     `Trusted workbench controls (MUST be honored verbatim): quality=${boundedInput.quality}, itemType="${boundedInput.itemType}", hasCustomTears=${boundedInput.hasCustomTears}.`,
     "Rules: Lua 5.3/5.4 compatible, zero forbidden APIs (no os.execute, io.open, io.popen, dofile, loadfile, package.loadlib, ffi, debug.sethook).",
     "Spec name and description must each be <= 64 UTF-8 bytes.",
@@ -481,24 +481,24 @@ function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_C
 }
 
 function buildModelRepairPrompt(
-  { boundedInput, previousDraft, truncatedErrors, attempt, includeRepairInput },
+  { boundedInput, previousDraft, truncatedErrors, attempt, includeRepairInput, localXml },
   maxInputChars = DEFAULT_MAX_INPUT_CHARS,
 ) {
   const prevSpec = boundText(JSON.stringify(previousDraft?.spec ?? null), Math.floor(maxInputChars * 0.25));
   const prevXml = boundText(String(previousDraft?.xml ?? ""), Math.floor(maxInputChars * 0.15));
   const prevLua = boundText(String(previousDraft?.lua ?? ""), Math.floor(maxInputChars * 0.35));
   const text = [
-    `Repair attempt ${attempt}. Return strict JSON with keys: spec, xml, lua.`,
+    `Repair attempt ${attempt}. Return strict JSON with keys: ${localXml ? "spec, lua" : "spec, xml, lua"}.`,
     `Trusted workbench controls: quality=${boundedInput.quality}, itemType="${boundedInput.itemType}", hasCustomTears=${boundedInput.hasCustomTears}.`,
     "Validation errors:",
     String(truncatedErrors || ""),
     ...(includeRepairInput ? [`Original input: ${JSON.stringify(boundedInput)}`] : []),
     "Previous spec:",
     prevSpec,
-    "Previous xml:",
-    prevXml,
+    ...(localXml ? [] : ["Previous xml:", prevXml]),
     "Previous lua:",
     prevLua,
+    ...(localXml ? [`Correct these errors before returning the complete module: ${truncatedErrors}`] : []),
   ].join("\n");
   return boundText(text, maxInputChars);
 }
@@ -670,8 +670,48 @@ async function resolveProviderEnv(options) {
   return { ...fileEnv, ...process.env };
 }
 
+function strictObject(properties) {
+  return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+const textField = { type: "string" };
+const textList = { type: "array", items: textField };
+const packageFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "item_code", strict: true,
+    schema: strictObject({
+      spec: strictObject({
+        tags: textList, callbacksNeeded: textList, requiredApis: textList, cacheFlags: textList,
+        testScenario: strictObject({ setup: textField, action: textField, expected: textField }),
+      }),
+      lua: textField,
+    }),
+  },
+};
+const intentFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "item_intent", strict: true,
+    schema: strictObject({
+      effect: { type: "string", enum: ["custom"] },
+      fidelity: { type: "string", enum: ["exact", "lookalike", "blocked"] },
+      wish: textField, delivered: textField, gap: textField, reason: textField,
+      composition: strictObject({
+        triggers: textList, callbacks: textList, apis: textList, actions: textList, assets: textList,
+      }),
+      name: textField, description: textField, gameplaySummary: textField,
+      itemType: { type: "string", enum: ["passive", "active"] },
+      quality: { type: "integer", minimum: 0, maximum: 4 },
+      hasCustomTears: { type: "boolean" },
+      charges: { type: "integer", minimum: 0, maximum: 12 },
+      artNeeds: textList, artDirection: textField,
+    }),
+  },
+};
+
 export function createHttpModelComplete(options = {}) {
-  return async function httpComplete(request) {
+  async function httpComplete(request) {
     const env = await resolveProviderEnv(options);
     const apiKey =
       (typeof options.apiKey === "string" ? options.apiKey.trim() : "") ||
@@ -692,7 +732,16 @@ export function createHttpModelComplete(options = {}) {
         DEFAULT_NEBIUS_BASE_URL,
     ).replace(/\/$/, "");
 
-    const hasPictures = request.kind === "intent" && request.images?.length;
+    const chat = request.kind === "chat";
+    const intent = request.kind === "intent";
+    const hasPictures = intent && request.images?.length;
+    const system = chat
+      ? "Discuss Isaac item ideas in concise plain text. Answer the latest message using the supplied conversation as context. You cannot build, install, run code or modify files here. Never claim those actions. Distinguish proposed ideas from saved behavior. For failure questions use lastError as evidence and avoid guessing causes. If useful, ask a short follow-up."
+      : intent
+        ? "Interpret an item request using the requested JSON schema. Return JSON only."
+        : request.localXml
+          ? "Return strict JSON with keys spec and lua only. XML is generated locally. Follow the module skeleton exactly. Never nest callbacks. Every composition API must be used and every asset loaded and played. On repairs correct ALL validation errors."
+          : "You author strict JSON Binding of Isaac Repentance+ item packages with keys spec, xml, and lua. Return JSON only.";
     const model = String(
       (hasPictures && env.WORKBENCH_VISION_MODEL) ||
       options.model ||
@@ -731,15 +780,10 @@ export function createHttpModelComplete(options = {}) {
           model,
           temperature: 0.2,
           max_tokens: maxTokens,
-          response_format: { type: "json_object" },
+          chat_template_kwargs: { enable_thinking: false },
+          ...(!chat && { response_format: intent ? intentFormat : request.localXml ? packageFormat : { type: "json_object" } }),
           messages: [
-            {
-              role: "system",
-              content:
-                request.kind === "intent"
-                  ? "Interpret an item request using the requested JSON schema. Return JSON only."
-                  : "You author strict JSON Binding of Isaac Repentance+ item packages with keys spec, xml, and lua. Return JSON only.",
-            },
+            { role: "system", content: system },
             {
               role: "user",
               content: useVision ? [
@@ -778,6 +822,22 @@ export function createHttpModelComplete(options = {}) {
     }
 
     return response.json();
+  }
+
+  return async request => {
+    const start = Date.now();
+    let result;
+    try {
+      result = await httpComplete(request);
+      return result;
+    } finally {
+      const usage = result?.usage;
+      options.onMetrics?.({
+        stage: request.kind, durationMs: Date.now() - start,
+        inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens,
+        finishReason: result?.choices?.[0]?.finish_reason ?? "error",
+      });
+    }
   };
 }
 
@@ -836,7 +896,8 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
         kind: "draft",
         input: boundedInput,
         maxOutputTokens: boundedTokens,
-        prompt: buildModelDraftPrompt(boundedInput, maxInputChars),
+        localXml: options.localXml,
+        prompt: buildModelDraftPrompt(boundedInput, maxInputChars, options.localXml),
       };
       const raw = await completeFn(request);
       const parsed = parseModelResponsePayload(raw);
@@ -865,13 +926,14 @@ export function createAuthorProvider({ mode = "template", modelClient, ...option
         previousDraft: cleanPrevious,
         truncatedErrors: safeTruncatedErrors,
         maxOutputTokens: boundedTokens,
+        localXml: options.localXml,
         prompt: buildModelRepairPrompt(
           {
             boundedInput,
             previousDraft: cleanPrevious,
             truncatedErrors: safeTruncatedErrors,
             attempt,
-            includeRepairInput: options.includeRepairInput,
+            includeRepairInput: options.includeRepairInput, localXml: options.localXml,
           },
           maxInputChars,
         ),

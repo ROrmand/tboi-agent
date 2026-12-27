@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("workbenchApi", Object.freeze({
   listItems: () => ipcRenderer.invoke("workbench:list-items"),
   openItem: (itemId) => ipcRenderer.invoke("workbench:open-item", itemId),
+  resumeConversation: (id) => ipcRenderer.invoke("workbench:resume-conversation", id),
   sendMessage: (input) => ipcRenderer.invoke("workbench:send-message", input),
   deleteItem: (itemId) => ipcRenderer.invoke("workbench:delete-item", itemId),
   syncItem: (itemId) => ipcRenderer.invoke("workbench:sync-item", itemId),

@@ -261,6 +261,7 @@ test("renderer HTML, preload script, and status view-model expose the chat and a
   }
   assert.doesNotMatch(html, /revision|spec-editor|save-slot/i);
   assert.match(preload, /contextBridge\.exposeInMainWorld\("workbenchApi"/);
+  assert.match(preload, /ipcRenderer\.invoke\("workbench:resume-conversation"/);
   assert.match(preload, /ipcRenderer\.invoke\("workbench:get-status"/);
 
   const formattedOk = formatStatusSnapshot({
@@ -396,6 +397,70 @@ test("chat sends once, shows progress, and replaces the same library row on foll
   ui.destroy();
   ui.progressEvent("late");
   assert.equal(steps.children.length, 2);
+});
+
+test("a failed first turn stays visible across restart and the follow-up continues it", async () => {
+  const data = new Map();
+  const storage = {
+    getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
+  };
+  const draft = {
+    conversationId: "ab378829-ed45-4ad4-a2c2-297007af2d26", turnKind: "generate", failed: true,
+    messages: [{ role: "user", content: "Make a bottle" }, { role: "assistant", content: "The design hit the token limit." }],
+  };
+  const first = await fixture({ listItems: async () => [], sendMessage: async () => draft }, undefined, storage);
+  first.message.value = draft.messages[0].content;
+  await first.composer.fire("submit");
+  assert.equal(first.message.value, "");
+  assert.equal(first.messages.children[0].textContent, draft.messages[0].content);
+  assert.equal(first.messages.children[1].dataset.state, "failed");
+  assert.equal(first.messages.children[2].textContent, draft.messages[1].content);
+  assert.equal(first.card.hidden, true);
+  assert.equal(first.count.textContent, "0");
+  first.destroy();
+  let sent;
+  const second = await fixture({
+    listItems: async () => [],
+    resumeConversation: async id => { assert.equal(id, draft.conversationId); return draft; },
+    sendMessage: async input => { sent = input; return { ...item, conversationId: draft.conversationId }; },
+  }, undefined, storage);
+  assert.ok(second.messages.children.some(row => row.textContent === draft.messages[1].content));
+  assert.equal(second["retry-draft"].hidden, false);
+  await second["retry-draft"].click();
+  assert.equal(sent.message, "Retry");
+  assert.equal(sent.conversationId, draft.conversationId);
+  assert.equal(second.count.textContent, "1");
+  await second["new-item"].click();
+  assert.equal(second.messages.children.length, 0);
+  assert.equal(data.has("workbench.conversationId"), false);
+  second.destroy();
+});
+
+test("opening a package restores PNG previews and shortcuts send explicit turns without consuming a draft", async () => {
+  const preview = { id: "tear_burst", dataUrl: "data:image/png;base64,AAAA" };
+  const calls = [];
+  const item = { itemId: "b", conversationId: "c", name: "Bottle", packageDir: "/b",
+    messages: [{ role: "assistant", content: "Frames", previews: [preview, { id: "bad", dataUrl: "file:///x" }] }] };
+  const ui = await fixture({
+    listItems: async () => [item], openItem: async () => item,
+    sendMessage: async input => {
+      calls.push(input);
+      return { ...item, messages: [...item.messages, { role: "user", content: input.message },
+        { role: "assistant", content: "Done", previews: [preview] }] };
+    },
+  });
+  await ui.items.children[0].click();
+  assert.equal(calls.length, 0);
+  assert.equal(ui["package-actions"].hidden, false);
+  const strips = ui.messages.children[0].children;
+  assert.equal(strips.length, 1);
+  assert.equal(strips[0].children[1].alt, "tear burst");
+  ui.message.value = "Keep draft";
+  for (const id of ["design", "artwork", "animations", "install"]) await ui[id].click();
+  assert.deepEqual(calls, ["Explain design", "Show artwork", "Show animations", "Install package"]
+    .map(message => ({ itemId: "b", conversationId: "c", message, maxOutputTokens: 8192 })));
+  assert.equal(ui.message.value, "Keep draft");
+  assert.equal(ui.messages.children.at(-1).children[0].children[1].src, preview.dataUrl);
 });
 
 test("activity respects scroll position, marks failure, replaces on retry, and clears on switch", async () => {

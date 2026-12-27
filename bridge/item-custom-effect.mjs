@@ -34,10 +34,23 @@ function tokenize(source) {
 // Record function ownership so unused helpers cannot satisfy a declaration.
 function functions(t, events) {
   const stack = [], owners = [], handlers = [], helpers = new Map();
+  const metadata = new Set();
+  let itemEnd = Infinity;
   const last = t.length - (t.at(-1) === ";" ? 2 : 1);
   let register, owner;
   for (const [i, word] of t.entries()) {
     owners[i] = owner;
+    if (!stack.length && word === "local" && t[i + 1] === "Item" && t[i + 2] === "=" && t[i + 3] === "{") {
+      metadata.clear();
+      // Only direct keys of the local module constructor are metadata.
+      let depth = 1;
+      for (let j = i + 4; depth && j < t.length; j++) {
+        if (depth === 1 && ["{", ",", ";"].includes(t[j - 1]) &&
+            ["id", "name"].includes(t[j]) && t[j + 1] === "=") metadata.add(t[j]);
+        if (t[j] === "{") depth++;
+        if (t[j] === "}" && --depth === 0) itemEnd = j;
+      }
+    }
     if (word === "function") {
       const fn = { parent: owner, start: i, calls: new Set(), used: new Set(), art: [] };
       if (!stack.length && t[i + 2] === "." && t[i + 3] === "register") {
@@ -74,11 +87,12 @@ function functions(t, events) {
     }
   }
   check(register && handlers.length && !stack.length, "missing inline callback in Item.register");
-  return { handlers, helpers, owners };
+  if (t[last] !== "Item") metadata.clear();
+  return { handlers, helpers, owners, metadata, itemEnd };
 }
 
 function inspect(t, surface, events) {
-  const { handlers, helpers, owners } = functions(t, events);
+  const { handlers, helpers, owners, metadata, itemEnd } = functions(t, events);
   const apis = new Set(surface.apis);
   const constants = new Set(surface.constants);
   const methods = new Map(), fields = new Map();
@@ -125,6 +139,7 @@ function inspect(t, surface, events) {
     } else if (before === ".") {
       const api = base + "." + word;
       if (word === "register" && t[i - 3] === "function") continue;
+      if (base === "Item" && t[i - 3] !== "." && i > itemEnd && metadata.has(word) && !call && after !== "=") continue;
       if (base === "ModCallbacks") {
         check(events.has(word), "unknown callback " + word);
         continue;

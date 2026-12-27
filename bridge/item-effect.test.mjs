@@ -171,6 +171,19 @@ test("custom flight accepts a cache write but rejects art-only and read-only cal
     { composition: { ...composition, apis: ["Isaac.Spawn"] } }), /gameplay/);
 });
 
+test("custom Lua permits reads of declared local Item metadata only", async (t) => {
+  const check = await customFixture(t);
+  const lua = potion.replace("{}", '{ id = "potion", name = ITEM_NAME }')
+    .replace("local shot", "local label = Item.id .. Item.name\n    local shot");
+  await check(lua);
+  await assert.rejects(check(lua, {}, { requiredApis: ["Item.id"] }), /unused API/);
+  for (const invalid of [lua.replace("local Item", "Item"), lua.replace("name = ITEM_NAME", "nested = { name = ITEM_NAME }"),
+    lua.replace("Item.id", "Isaac.id"), lua.replace("Item.id", "Item.fake"), lua.replace("Item.id", "Item.id()"),
+    lua.replace("Item.id", "Item.SaveData()"), lua.replace("local label =", "Item.name =")]) {
+    await assert.rejects(check(invalid), /unknown API|unsafe API/);
+  }
+});
+
 test("custom Lua checks all calls, ignoring quoted and commented text", async (t) => {
   const check = await customFixture(t);
   const inject = (line) => potion.replace("local shot", line + "\n    local shot");

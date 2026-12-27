@@ -153,6 +153,7 @@ body:has(aside[hidden]) main { grid-column: 1/-1 }
 .item .slot { width: 86px }
 .item strong { font: 28px/1.2 var(--heading); margin-bottom: 8px; text-transform: uppercase }
 .item .effect { font-size: 16px }
+.assistant .frames { display: block; margin-top: 10px }
 .item .frames { margin-top: 12px; border-top: 1px dashed #886f5880 }
 .frames img {
   display: block; margin-top: 4px; height: 64px; max-width: 100%; object-fit: contain;

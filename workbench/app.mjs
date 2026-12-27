@@ -221,6 +221,8 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     } catch { /* Continue with the current session setting. */ }
   }
   limit.addEventListener("change", saveLimit);
+  const conversationKey = "workbench.conversationId";
+  const draftKey = record => record?.conversationId ?? record?.itemId ?? null;
   const drafts = new Map();
   let references = [];
   let records = [];
@@ -241,6 +243,22 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     return node;
   }
 
+  function appendPreviews(parent, previews, frames = false) {
+    if (!Array.isArray(previews)) return;
+    for (const preview of previews) {
+      if (typeof preview?.id !== "string" || !preview.id.trim() || typeof preview.dataUrl !== "string" ||
+          !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(preview.dataUrl)) continue;
+      const strip = element("span", "", "frames");
+      const label = preview.id.trim().replaceAll("_", " ");
+      const img = element("img");
+      img.src = preview.dataUrl;
+      img.alt = frames ? `${label} frames` : label;
+      img.addEventListener("error", () => { strip.hidden = true; });
+      strip.replaceChildren(element("small", label), img);
+      parent.appendChild(strip);
+    }
+  }
+
   function itemView(record, row) {
     const node = element(row ? "button" : "div", "", row ? "row" : "item");
     const slot = element("span", "?", "slot");
@@ -256,22 +274,9 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     copy.appendChild(element("span", record.description, "effect"));
     const meta = [`Quality ${record.quality ?? "?"}`, record.itemType];
     if (row) meta.push(timeLabel(record.updatedAt));
-    else meta.push(record.installed ? "Installed" : "Not installed");
+    else meta.push(record.installed ? "Installed" : record.previouslyInstalled ? "Earlier version installed" : "Not installed");
     copy.appendChild(element("small", meta.filter(Boolean).join(" · ")));
-    if (!row && Array.isArray(record.effectPreviews)) {
-      for (const preview of record.effectPreviews) {
-        if (typeof preview?.id !== "string" || !preview.id.trim() || typeof preview.dataUrl !== "string" ||
-            !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(preview.dataUrl)) continue;
-        const strip = element("span", "", "frames");
-        const label = preview.id.trim().replaceAll("_", " ");
-        const img = element("img");
-        img.src = preview.dataUrl;
-        img.alt = `${label} frames`;
-        img.addEventListener("error", () => { strip.hidden = true; });
-        strip.replaceChildren(element("small", label), img);
-        copy.appendChild(strip);
-      }
-    }
+    if (!row) appendPreviews(copy, record.effectPreviews, true);
     node.replaceChildren(slot, copy);
     if (row) {
       node.title = [record.name, record.description, record.updatedAt].join("\n");
@@ -332,7 +337,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     get("welcome").hidden = Boolean(current || pending || activities.size);
     const history = [...(current?.messages ?? [])];
     if (pending) history.push(pending);
-    const messages = history.map(({ role, content, references }) => {
+    const messages = history.map(({ role, content, references, previews }) => {
       const row = element("p", content, role === "user" ? "user" : "assistant");
       if (Array.isArray(references) && references.length) {
         const pictures = element("span", "", "pictures");
@@ -340,26 +345,36 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
         pictures.replaceChildren(...thumbnails(urls));
         row.appendChild(pictures);
       }
+      if (role === "assistant") appendPreviews(row, previews);
       return row;
     });
     for (const [index, activity] of activities) {
       messages[index] = [activity, ...(messages[index] ? [messages[index]] : [])];
     }
     get("messages").replaceChildren(...messages.flat());
-    get("card").hidden = !current || Boolean(pending);
-    get("card").replaceChildren(...(current ? [itemView(current, false)] : []));
+    get("package-actions").hidden = get("card").hidden = !current?.itemId || Boolean(pending);
+    get("card").replaceChildren(...(current?.itemId ? [itemView(current, false)] : []));
     if (follow) conversation.scrollTop = conversation.scrollHeight;
   }
 
   function select(record, follow = true) {
-    if (!sending && (!record || record.itemId !== current?.itemId)) activities.clear();
-    drafts.set(current?.itemId ?? null, { text: message.value, references });
+    if (!sending && (!record || draftKey(record) !== draftKey(current))) activities.clear();
+    drafts.set(draftKey(current), { text: message.value, references });
     current = record;
-    const draft = drafts.get(record?.itemId ?? null);
+    if (!sending && record?.failed && record.messages?.length) {
+      const index = record.messages.length - 1;
+      if (!activities.has(index)) startActivity(index).finish(true);
+    }
+    try {
+      const storage = doc.defaultView?.localStorage;
+      if (record?.conversationId) storage?.setItem(conversationKey, record.conversationId);
+      else storage?.removeItem(conversationKey);
+    } catch { /* Continue without relaunch persistence. */ }
+    const draft = drafts.get(draftKey(record));
     message.value = draft?.text ?? "";
     references = draft?.references ?? [];
     showPictures();
-    message.placeholder = record ? "Describe what to change…" : "Describe your item…";
+    message.placeholder = record ? "Ask a question or request a change…" : "Describe an item or ask a question…";
     if (compact.matches) showLibrary(false);
     library();
     thread(null, follow);
@@ -370,13 +385,16 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     limit.disabled = busy;
     get("attach").disabled = busy || references.length >= 4;
     get("references").inert = busy;
+    get("retry-draft").hidden = !current?.draftIntent && !current?.lastError && !(current?.failed && current.turnKind === "generate");
+    get("retry-draft").disabled = busy;
     get("send").disabled = busy || !message.value.trim();
     for (const id of ["new-item", "advanced", "example", "retry", "items"]) get(id).inert = busy;
     for (const id of ["inspect", "validate", "reload", "sync"]) {
       get(id).disabled = busy || !current?.packageDir;
     }
     for (const id of ["refresh", "log", "launch"]) get(id).disabled = busy;
-    get("delete").hidden = !current;
+    get("package-actions").inert = busy;
+    get("delete").hidden = !current?.itemId;
     get("delete").disabled = busy;
   }
 
@@ -402,6 +420,9 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       try {
         records = await api.listItems();
         library();
+        let id;
+        try { id = doc.defaultView?.localStorage?.getItem(conversationKey); } catch { /* Optional. */ }
+        if (!current && id) select(await api.resumeConversation(id));
       } catch (error) {
         get("retry").hidden = false;
         throw error;
@@ -470,16 +491,16 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
         steps.appendChild(last);
         summary.textContent = `Working · Step ${steps.children.length}`;
       },
-      finish(failed) {
+      finish(failed, replyIndex = index) {
         const count = steps.children.length;
         panel.dataset.state = failed ? "failed" : "done";
         if (last) last.dataset.state = panel.dataset.state;
         summary.textContent = (failed ? "Failed" : "Completed") +
           (count ? ` · ${count} step${count === 1 ? "" : "s"}` : "");
         if (!failed && following()) panel.open = false;
-        if (failed) {
+        if (replyIndex !== index) {
           activities.delete(index);
-          activities.set(index - 1, panel);
+          activities.set(replyIndex, panel);
         }
       },
     };
@@ -492,40 +513,56 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   });
   get("composer").addEventListener("submit", event => {
     event.preventDefault();
-    saveLimit();
     const text = message.value.trim();
-    if (!text) return;
+    if (text) return send(text);
+  });
+  for (const [id, text] of Object.entries({
+    install: "Install package", design: "Explain design", artwork: "Show artwork", animations: "Show animations",
+  })) {
+    get(id).addEventListener("click", () => {
+      if (current?.itemId) return send(text, true);
+    });
+  }
+
+  get("retry-draft").addEventListener("click", () => send("Retry", true));
+
+  function send(text, shortcut = false) {
     return run(async () => {
-      const original = message.value;
-      const pictures = references;
-      message.value = "";
-      references = [];
-      showPictures();
+      saveLimit();
+      const pictures = shortcut ? [] : references;
       const length = current?.messages?.length ?? 0;
       activities.delete(length);
       sending = startActivity(length + 1);
       thread({ role: "user", content: text, references: pictures });
+      const input = { itemId: current?.itemId ?? null, message: text, maxOutputTokens };
+      if (current?.conversationId) input.conversationId = current.conversationId;
+      if (pictures.length) input.references = pictures;
+      let record;
       try {
-        const input = { itemId: current?.itemId ?? null, message: text, maxOutputTokens };
-        if (pictures.length) input.references = pictures;
-        const record = await api.sendMessage(input);
-        records = [record, ...records.filter(item => item.itemId !== record.itemId)];
-        const follow = following();
-        sending.finish(false);
-        select(record, follow);
+        record = await api.sendMessage(input);
       } catch (error) {
-        message.value = original;
-        references = pictures;
-        showPictures();
         const follow = following();
-        sending.finish(true);
+        sending.finish(true, length);
+        sending = null;
         thread(null, follow);
         throw error;
+      }
+      const follow = following();
+      const replyIndex = record.messages.at(-1)?.role === "assistant"
+        ? record.messages.length - 1 : record.messages.length;
+      sending.finish(record.failed, replyIndex);
+      if (!shortcut) {
+        message.value = "";
+        references = [];
+      }
+      if (record.itemId) records = [record, ...records.filter(item => item.itemId !== record.itemId)];
+      try {
+        select(record, follow);
       } finally {
         sending = null;
       }
     });
-  });
+  }
 
   async function status() {
     const area = get("status-bar");
@@ -590,13 +627,14 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     }));
   }
   get("delete").addEventListener("click", () => run(async () => {
-    if (!current || !confirmAction(`Delete “${current.name}” and its conversation${current.installed ? " and remove it from the mod" : ""}?`)) return;
+    if (!current || !confirmAction(`Delete “${current.name}” and its conversation${current.installed || current.previouslyInstalled ? " and remove it from the mod" : ""}?`)) return;
+    const key = draftKey(current);
     const id = current.itemId;
     await api.deleteItem(id);
     records = records.filter(record => record.itemId !== id);
     drawer.close();
     select(null);
-    drafts.delete(id);
+    drafts.delete(key);
   }));
 
   return { ready: load(), destroy() { unsubscribe?.(); unsubscribeArt?.(); } };

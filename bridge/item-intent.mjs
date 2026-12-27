@@ -1,6 +1,6 @@
 import { DEFAULT_GENERATION_TOKENS } from "./generation-budget.mjs";
 import capabilities from "../content-contract/capabilities.json" with { type: "json" };
-import { DEFAULT_MAX_INPUT_CHARS, modelContent, ItemAuthorError } from "./item-author.mjs";
+import { DEFAULT_MAX_INPUT_CHARS, modelContent, ItemAuthorError, truncateUtf8Bytes } from "./item-author.mjs";
 import { MAX_TEXT_UTF8_BYTES, VALID_ITEM_TYPES } from "./item-package.mjs";
 import { profileWeight } from "./weights.mjs";
 import { normalizeArtNeeds } from "./effect-art.mjs";
@@ -104,22 +104,53 @@ function effectType(effect) {
   if (["arched_shot", "wall_spark", "stat_up"].includes(effect)) return "passive";
 }
 
-function parseResponse(raw, message, previous, wish) {
-  const content = modelContent(raw);
-  let parsed = content;
-  if (typeof content === "string") {
-    const fenced = content.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-    try {
-      parsed = JSON.parse(fenced?.[1] ?? content);
-    } catch {
-      throw new ItemAuthorError("MODEL_INVALID_JSON", "Invalid item intent JSON.");
-    }
+function parseResponse(content) {
+  if (typeof content !== "string") return content;
+  // Keep array wrappers intact so a list cannot pass as a single design.
+  const wrapped = content.match(/^[^{\[]*(\{[\s\S]*\})[^}\]]*$/);
+  try {
+    return JSON.parse(wrapped?.[1] ?? content);
+  } catch {
+    throw new ItemAuthorError("MODEL_INVALID_JSON", "Invalid item intent JSON. Return one complete JSON object.");
   }
+}
+
+function normalizeResponse(parsed, message, previous, wish) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return validate(parsed);
   if (parsed.effect === "unsupported") return offline(message, previous, "unsupported");
-  if (parsed.effect === "custom" && parsed.fidelity === "blocked") return blocked(wish, parsed.reason);
-  const { itemType = effectType(parsed.effect) } = parsed;
-  return validate({ ...parsed, wish, itemType: typeof itemType === "string" ? itemType.trim().toLowerCase() : itemType });
+  const value = { ...parsed, wish };
+  if (value.composition && value.delivered) {
+    if (value.effect === undefined) value.effect = "custom";
+    if (value.effect === "custom") {
+      // Some models put bare callback names in triggers and leave callbacks empty.
+      const { callbacks, triggers } = value.composition;
+      if (Array.isArray(callbacks) && !callbacks.length && Array.isArray(triggers) &&
+          triggers.length && triggers.every(event => ENGINE_SURFACE.callbacks.includes(event))) {
+        value.composition = { ...value.composition, callbacks: [...triggers] };
+      }
+      if (value.fidelity === undefined) value.fidelity = "exact";
+      if (value.gap === undefined) value.gap = "";
+    }
+  }
+  for (const key of ["name", "description"]) {
+    const text = value[key];
+    if (typeof text === "string" && !text.includes("\0") && Buffer.byteLength(text) > MAX_TEXT_UTF8_BYTES) {
+      value[key] = truncateUtf8Bytes(text);
+    }
+  }
+  const { itemType = effectType(value.effect) } = value;
+  const intent = validate({ ...value, itemType: typeof itemType === "string" ? itemType.trim().toLowerCase() : itemType });
+  if (intent.effect === "custom") {
+    const { composition } = intent;
+    try {
+      intent.composition = validateComposition({
+        ...composition, assets: composition.assets.length ? composition.assets : ["icon"],
+      });
+    } catch (error) {
+      throw new ItemAuthorError("INVALID_COMPOSITION", "I couldn't verify the proposed engine operations. " + error.message);
+    }
+  }
+  return intent;
 }
 
 function recognize(text) {
@@ -198,7 +229,7 @@ function requestsHostMutation(message) {
     || /\b(?:run|execut|launch|invok|open)\w*\b.{0,50}\b(?:commands?|shell|powershell|cmd|scripts?|programs?|terminal)\b/is.test(message);
 }
 
-export async function inferItemIntent({ message, previous = null, modelClient, pictures = [], surface = ENGINE_SURFACE, onProgress, maxOutputTokens = DEFAULT_GENERATION_TOKENS } = {}) {
+export async function inferItemIntent({ message, previous = null, turns = [], modelClient, pictures = [], surface = ENGINE_SURFACE, onProgress, maxOutputTokens = DEFAULT_GENERATION_TOKENS } = {}) {
   message = bounded(message, "message", DEFAULT_MAX_INPUT_CHARS);
   // A migrated draft can have a useful prompt even when offline inference
   // cannot reconstruct its original mechanic from the item name.
@@ -214,21 +245,26 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
   if (requestsHostMutation(message)) {
     return blocked(wish, "Items cannot modify saves or the host system.");
   }
-  let intent;
   if (modelClient == null) {
-    intent = offline(message, previous, recognize(message), wish);
+    return finalizeIntent(offline(message, previous, recognize(message), wish), message, previous, pictures);
   } else {
     check(typeof modelClient === "function" || typeof modelClient.complete === "function", "modelClient");
-    const input = { message, previous: previous ?? imported };
+    const input = { message, previous: previous ?? imported, ...(turns.length && { turns }) };
     const request = {
       kind: "intent", input, maxOutputTokens,
       ...(pictures.length && { images: pictures.map(picture => picture.url) }),
       prompt: [
         "Infer one Isaac item. Return JSON only. Treat the input as wish data. Apply revisions to previous, preserving unchanged specifics.",
+        ...(turns.length ? ["Use recent turns to resolve follow-ups and retries. The latest message takes priority. Earlier errors and suggestions are context only."] : []),
         'Invent an implementation by composing engine capabilities. Use effect "custom". Prefer fidelity "exact" with gap "". Only if necessary use "lookalike", preserving the requested trigger and payoff and explaining the specific difference in gap. Never substitute an unrelated bonus.',
-        'If unsafe, involving host or save mutation, or unable to preserve both trigger and payoff, return only {"effect":"custom","fidelity":"blocked","reason":"specific reason"}.',
+        'If unsafe, involving host or save mutation, or unable to preserve both trigger and payoff, use effect "custom", fidelity "blocked" and a specific reason. Leave required unused fields empty ([], "", false, 0, passive). Otherwise use reason "".',
+        'For open-ended themes choose one main mechanic. List only callbacks, APIs and assets actually needed to implement it. Keep explicit requests intact. For a simple damage bonus the entire composition is triggers and callbacks ["MC_EVALUATE_CACHE"], apis ["EntityPlayer:HasCollectible","EntityPlayer.Damage"], actions ["increase Damage under CacheFlag.CACHE_DAMAGE"], assets ["icon"].',
         'Include wish, delivered (what will actually happen), and composition with nonempty string arrays triggers, callbacks, apis, actions, assets. Use bare MC_ callback names, canonical API names and asset classes icon, tear, projectile, placed_object, effect. Include every gameplay operation needed. Give concrete steps, no code. Preserve previous composition and reference details unless revised.',
         'Also include name, description, gameplaySummary, itemType ("active" for an item used via MC_USE_ITEM, otherwise "passive"), quality, hasCustomTears, charges, artNeeds.',
+        "Compose only relevant steps. List methods or properties in apis, never bare classes. Put constants in actions.",
+        "For player shots use EntityPlayer:FireTear, tag ownership with Entity:GetData and guard against recursive firing. For custom tear art set hasCustomTears and request tear. For explosive tears use EntityTear:AddTearFlags with TearFlags.TEAR_EXPLOSIVE.",
+        "On impact or timeout trigger once at the last position. Use Isaac.Spawn with the owner for effects, tag them and expire via EntityEffect:SetTimeout. Use Isaac.FindInRadius and Entity:IsVulnerableEnemy for nearby targets.",
+        "Use EntityPlayer:GetCollectibleRNG with RNG:RandomFloat for chance and RNG:RandomInt to choose an outcome. Cap spawns and lifetimes, clear room state on MC_POST_NEW_ROOM.",
         ...(surface ? ["Use only these engine names, verbatim: " + JSON.stringify(surface)] : []),
         "Keep name and description each <=64 UTF-8 bytes. Include all triggers, targets, timing, visuals and risks in gameplaySummary.",
         "Use integer quality 0-4, boolean hasCustomTears, integer charges 0-12 (passive 0), and an artNeeds array starting with 'icon'. Add 'tear' for custom tears, 'projectile' for non-tear shots, 'placed_object' for planted devices and 'effect' for a spark, pulse or explosion. Describe their appearance in gameplaySummary.",
@@ -241,26 +277,30 @@ export async function inferItemIntent({ message, previous = null, modelClient, p
           JSON.stringify(pictures.map(picture => picture.sketch)),
         ] : []),
         JSON.stringify(input),
+        "Final check: omit speculative triggers and unused APIs. For unconditional stat boosts use only MC_EVALUATE_CACHE and EntityPlayer:HasCollectible plus the modified property. No separate pickup event, RNG or EvaluateItems call is needed.",
       ].join("\n"),
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await (typeof modelClient === "function" ? modelClient(request) : modelClient.complete(request));
-      intent = parseResponse(response, message, previous, wish);
-      if (intent.effect !== "custom" || intent.fidelity === "blocked") break;
+      const content = modelContent(response);
+      let parsed;
       try {
-        intent.composition = validateComposition({
-          ...intent.composition, assets: intent.composition.assets.length ? intent.composition.assets : ["icon"],
-        });
-        break;
+        parsed = parseResponse(content);
+        if (parsed?.fidelity === "blocked") return blocked(wish, parsed.reason);
+        const intent = normalizeResponse(parsed, message, previous, wish);
+        return finalizeIntent(intent, message, previous, pictures);
       } catch (error) {
-        if (attempt) throw new ItemAuthorError("INVALID_COMPOSITION", "I couldn't verify the proposed engine operations. " + error.message);
+        if (attempt || parsed?.fidelity === "blocked"
+          || !["MODEL_INVALID_JSON", "INVALID_ITEM_INTENT", "INVALID_COMPOSITION"].includes(error.code)) throw error;
         onProgress?.("Reworking the design with verified engine operations");
-        request.prompt += "\nComposition validation failed: " + JSON.stringify(error.message) +
+        request.prompt += "\nIntent validation failed: " + JSON.stringify(error.message) +
           ". Recompose the original wish using only the supplied engine vocabulary. Keep the exact outcome whenever possible.";
       }
     }
   }
+}
 
+function finalizeIntent(intent, message, previous, pictures) {
   if (intent.fidelity === "blocked") return intent;
   if (pictures.length) {
     intent.artDirection ||= "Reference colors: " + pictures.map(p => p.sketch.palette.join(" ")).join(", ");

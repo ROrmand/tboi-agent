@@ -920,7 +920,7 @@ const itemChat = createItemChat({
   checkEffect: assertItemEffect,
   install: installChatItem,
   uninstall: uninstallChatItem,
-  modelClient: createHttpModelComplete(),
+  modelClient: createHttpModelComplete({ onMetrics: metrics => console.info("Item generation", metrics) }),
   getBackend: configuredArtBackend,
   async ensureArt(onProgress) {
     await comfy.ensure(onProgress);
@@ -936,6 +936,7 @@ const itemChat = createItemChat({
 ipcMain.handle("workbench:get-art-status", () => artStatus);
 ipcMain.handle("workbench:list-items", () => itemChat.list());
 ipcMain.handle("workbench:open-item", (_event, itemId) => itemChat.open(itemId));
+ipcMain.handle("workbench:resume-conversation", (_event, id) => itemChat.resume(id));
 ipcMain.handle("workbench:delete-item", (_event, itemId) => itemChat.remove(itemId));
 ipcMain.handle("workbench:sync-item", (_event, itemId) => itemChat.sync(itemId));
 ipcMain.handle("workbench:send-message", async (event, input) => {

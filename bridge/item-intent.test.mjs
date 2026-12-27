@@ -137,6 +137,14 @@ const potion = {
   },
 };
 
+test("only verified callback names can fill an empty callback list from triggers", async () => {
+  const infer = event => inferItemIntent({ message: "Make a potion", modelClient: () => ({
+    ...potion, composition: { ...potion.composition, triggers: [event], callbacks: [] },
+  }) });
+  assert.deepEqual((await infer("MC_USE_ITEM")).composition.callbacks, ["MC_USE_ITEM"]);
+  await assert.rejects(infer("MC_INVENT"), { code: "INVALID_ITEM_INTENT" });
+});
+
 test("Alchemist uses engine vocabulary and preserves the actual wish and decorative prompts", async () => {
   const message = "The Alchemist throws potions around the room. Bad effects only affect mobs and good ones only me.";
   const surface = { callbacks: ["MC_USE_ITEM"], apis: ["Isaac.Spawn"], constants: ["ENTITY_EFFECT"] };
@@ -236,7 +244,7 @@ test("custom plans enforce bounds, class, composition and exact fidelity", async
   }) });
   assert.equal(passive.charges, 0);
   for (const patch of [
-    { name: "x".repeat(65) }, { quality: 5 }, { charges: 13 }, { itemType: "passive", charges: 0 },
+    { name: "x".repeat(65) + "\0" }, { quality: 5 }, { charges: 13 }, { itemType: "passive", charges: 0 },
     { composition: { ...potion.composition, callbacks: ["MC_POST_UPDATE"] } },
     { composition: { ...potion.composition, actions: [{}] } }, { delivered: "" }, { gap: "something missing" },
   ]) {
@@ -249,7 +257,7 @@ test("rejects invalid input and invalid client responses without falling back", 
   const message = "Arched Shot";
   const good = await inferItemIntent({ message });
   for (const patch of [
-    { name: "é".repeat(33) }, { description: "" }, { gameplaySummary: null },
+    { name: 42 }, { description: "" }, { gameplaySummary: null },
     { quality: -1 }, { quality: 5 }, { quality: 2.5 }, { itemType: "active" },
     { hasCustomTears: 1 }, { charges: 13 }, { charges: 1 }, { effect: "constructor" },
     { artNeeds: [] }, { artNeeds: [{}] },
@@ -260,4 +268,71 @@ test("rejects invalid input and invalid client responses without falling back", 
   await assert.rejects(inferItemIntent({ message, previous: {} }), /itemType/);
   await assert.rejects(inferItemIntent({ message: "  " }), /message/);
   await assert.rejects(inferItemIntent({ message, modelClient: () => "invalid" }), { code: "MODEL_INVALID_JSON" });
+});
+
+test("prose and fenced designs recover omissions and truncate whole UTF-8 characters", async () => {
+  const { effect, fidelity, gap, ...draft } = potion;
+  const json = JSON.stringify({ ...draft, name: "é".repeat(33), description: "a".repeat(61) + "🎯" });
+  for (const reply of ["Here is the design: " + json + " Done.", "```json\n" + json + "\n```"]) {
+    let calls = 0;
+    const result = await inferItemIntent({ message: "Throw potions", modelClient() { calls++; return reply; } });
+    assert.equal(calls, 1);
+    assert.equal(result.effect, effect);
+    assert.equal(result.fidelity, fidelity);
+    assert.equal(result.gap, gap);
+    assert.equal(result.name, "é".repeat(32));
+    assert.equal(result.description, "a".repeat(61));
+  }
+});
+
+test("one redesign retains gameplay recipes and explains the specific validation failure", async () => {
+  for (const [reply, reason] of [
+    ["{", "Invalid item intent JSON"],
+    [{ ...potion, charges: "6" }, "charges"],
+    [{ ...potion, effect: undefined, delivered: undefined }, "effect"],
+    [{ ...potion, effect: undefined, composition: undefined }, "effect"],
+    [{ ...potion, fidelity: undefined, gap: "Missing trigger" }, "gap"],
+    [{ ...potion, composition: { ...potion.composition, callbacks: ["MC_USE_ITEM", "MC_INVENT"] } }, "MC_INVENT"],
+  ]) {
+    const prompts = [];
+    const result = await inferItemIntent({ message: "Throw a random projectile", surface: null, modelClient({ prompt }) {
+      prompts.push(prompt);
+      return prompts.length === 1 ? reply : potion;
+    } });
+    assert.equal(result.fidelity, "exact");
+    assert.equal(prompts.length, 2);
+    assert.doesNotMatch(prompts[0], /alchemist|potion|star of bethlehem/i);
+    for (const term of ["EntityPlayer:FireTear", "Entity:GetData", "tear art", "TEAR_EXPLOSIVE",
+      "impact or timeout", "Isaac.Spawn", "owner", "Isaac.FindInRadius", "RNG:RandomFloat",
+      "RNG:RandomInt", "Cap spawns", "MC_POST_NEW_ROOM", "methods", "classes"]) assert.ok(prompts[0].includes(term));
+    assert.ok(prompts[1].startsWith(prompts[0]));
+    assert.ok(prompts[1].slice(prompts[0].length).includes(reason));
+  }
+});
+
+test("persistent invalid designs stop after two calls and never coerce conflicts", async () => {
+  for (const reply of ["invalid", ...[
+    { effect: null }, { fidelity: null }, { gap: null }, { description: 123 }, { delivered: true },
+    { composition: { ...potion.composition, apis: ["EntityPlayer:Invent"] } },
+  ].map(patch => ({ ...potion, ...patch }))]) {
+    let calls = 0;
+    await assert.rejects(inferItemIntent({ message: "Throw potions", modelClient() { calls++; return reply; } }),
+      { code: /^(MODEL_INVALID_JSON|INVALID_ITEM_INTENT|INVALID_COMPOSITION)$/ });
+    assert.equal(calls, 2);
+  }
+});
+
+test("transport failures and blocked responses never trigger redesign", async () => {
+  let calls = 0;
+  await assert.rejects(inferItemIntent({ message: "Throw potions", modelClient() {
+    calls++;
+    throw new Error("network unavailable");
+  } }), /network unavailable/);
+  assert.equal(calls, 1);
+  const result = await inferItemIntent({ message: "Throw potions", modelClient() {
+    calls++;
+    return { ...potion, effect: undefined, fidelity: "blocked", reason: "Unsafe" };
+  } });
+  assert.equal(calls, 2);
+  assert.equal(result.fidelity, "blocked");
 });

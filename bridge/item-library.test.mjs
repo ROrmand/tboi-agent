@@ -44,6 +44,30 @@ test("publishes one current package and the complete supplied conversation acros
   assert.deepEqual(await createItemLibrary({ rootDir }).list(), [current]);
 });
 
+test("installed history survives multiple local edits and clears when the latest version installs", async (t) => {
+  const { stage, library, itemId } = await fixture(t);
+  const input = { itemId, messages: [], packageDir: await stage("Charm") };
+  await library.put({ ...input, installed: true });
+  await library.put(input);
+  const latest = await library.put(input);
+  assert.equal(latest.installed, false);
+  assert.equal(latest.previouslyInstalled, true);
+  const installed = await library.put({ ...input, installed: true });
+  assert.ok(!installed.previouslyInstalled);
+});
+
+test("conversations reject unsafe IDs, untrusted previews and linked directories", async (t) => {
+  const { rootDir, library, itemId } = await fixture(t);
+  const conversationId = "item-" + itemId;
+  const input = { conversationId, itemId, messages: [], turnKind: "chat", failed: false };
+  await assert.rejects(library.conversations.remove("../library"), /Invalid/);
+  await assert.rejects(library.conversations.put({ ...input, messages: [
+    { role: "assistant", content: "Art", previews: [{ id: "icon", dataUrl: "file:///bad.png" }] },
+  ] }), /preview/);
+  await symlink(rootDir, path.join(rootDir, "conversations"), "junction");
+  await assert.rejects(library.conversations.put(input), /Unsafe/);
+});
+
 test("rejects unsafe paths, links, mismatched IDs and damaged replacements without losing the item", async (t) => {
   const { rootDir, itemId, stage, library } = await fixture(t);
   const packageDir = await stage("Good");

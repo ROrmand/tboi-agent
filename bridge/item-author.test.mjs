@@ -8,6 +8,7 @@ import { syncWorkbenchPackage } from "./isaac-session.mjs";
 import {
   authorItemPackage,
   createAuthorProvider,
+  createHttpModelComplete,
   isReviewApprovedForPackage,
   ItemAuthorError,
   saveEditedItemPackage,
@@ -15,6 +16,46 @@ import {
 import { computeBufferHash } from "./item-package.mjs";
 import { validateItemPackage } from "./item-validate.mjs";
 import { createWorkbenchStore } from "./workbench-store.mjs";
+
+test("intent requests require a strict schema while chat uses plain text and authoring keeps JSON", async () => {
+  const metrics = [];
+  const complete = createHttpModelComplete({
+    onMetrics: entry => metrics.push(entry),
+    apiKey: "offline-test", env: {},
+    fetchImpl: async (_, { body }) => ({ ok: true, json: async () => JSON.parse(body) }),
+  });
+  const intent = await complete({ kind: "intent", prompt: "Design" });
+  assert.deepEqual(intent.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(intent.response_format.type, "json_schema");
+  const { strict, schema } = intent.response_format.json_schema;
+  assert.equal(strict, true);
+  for (const object of [schema, schema.properties.composition]) {
+    assert.equal(object.additionalProperties, false);
+    assert.deepEqual(object.required, Object.keys(object.properties));
+  }
+  for (const field of ["effect", "fidelity", "delivered", "composition", "reason", "name",
+    "description", "gameplaySummary", "itemType", "quality", "hasCustomTears", "charges", "artNeeds"]) {
+    assert.ok(schema.required.includes(field));
+  }
+  assert.ok(schema.properties.fidelity.enum.includes("blocked"));
+  assert.deepEqual(schema.properties.composition.required, ["triggers", "callbacks", "apis", "actions", "assets"]);
+  const author = await complete({ kind: "author", prompt: "Author" });
+  assert.deepEqual(author.response_format, { type: "json_object" });
+  for (const kind of ["draft", "repair"]) {
+    const body = await complete({ kind, localXml: true });
+    assert.equal(body.chat_template_kwargs.enable_thinking, false);
+    assert.match(body.messages[0].content, /spec and lua only/);
+    assert.deepEqual(body.response_format.json_schema.schema.required, ["spec", "lua"]);
+    assert.deepEqual(body.response_format.json_schema.schema.properties.spec.properties.testScenario.required,
+      ["setup", "action", "expected"]);
+  }
+  const chat = await complete({ kind: "chat", prompt: "What if it freezes enemies?" });
+  assert.equal("response_format" in chat, false);
+  assert.equal(chat.chat_template_kwargs.enable_thinking, false);
+  assert.match(chat.messages[0].content, /plain text/);
+  assert.deepEqual(metrics.map(entry => entry.stage), ["intent", "author", "draft", "repair", "chat"]);
+  assert.ok(metrics.every(entry => entry.durationMs >= 0 && !("prompt" in entry)));
+});
 
 async function makeTempDir(prefix = "tboi-item-author-") {
   return mkdtemp(path.join(os.tmpdir(), prefix));
