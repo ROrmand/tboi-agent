@@ -1,0 +1,34 @@
+{
+  "templateId": "effect_burst_v2",
+  "assetClass": "effect",
+  "columns": 12,
+  "rows": 1,
+  "cellWidth": 32,
+  "cellHeight": 32,
+  "pivotX": 16,
+  "pivotY": 16,
+  "fitWidth": 30,
+  "fitHeight": 30,
+  "fps": 30,
+  "defaultAnimation": "Play",
+  "animations": [
+    {
+      "name": "Play",
+      "loop": false,
+      "frames": [
+        { "index": 0, "delay": 1 },
+        { "index": 1, "delay": 1 },
+        { "index": 2, "delay": 1 },
+        { "index": 3, "delay": 1 },
+        { "index": 4, "delay": 1 },
+        { "index": 5, "delay": 1 },
+        { "index": 6, "delay": 1 },
+        { "index": 7, "delay": 1 },
+        { "index": 8, "delay": 1 },
+        { "index": 9, "delay": 1 },
+        { "index": 10, "delay": 1 },
+        { "index": 11, "delay": 1 }
+      ]
+    }
+  ]
+}

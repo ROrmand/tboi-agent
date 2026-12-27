@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { validateAssetTemplate } from "./asset-templates.mjs";
 import {
   DETERMINISTIC_PNG_OPTIONS,
   removeKeyableBackground,
@@ -20,10 +21,9 @@ function escapeXmlAttr(value) {
     .replaceAll(">", "&gt;");
 }
 
-async function fitFrame(buffer, template, index) {
-  const keyed = await removeKeyableBackground(buffer);
+async function frameBounds(image, index) {
   // Use alpha alone so opaque corner pixels and one-pixel sprites survive cropping.
-  const { data, info: { width, height } } = await sharp(keyed)
+  const { data, info: { width, height } } = await sharp(image)
     .extractChannel("alpha").raw().toBuffer({ resolveWithObject: true });
   let left = width, top = height, right = -1, bottom = -1;
   for (let i = 0; i < data.length; i++) {
@@ -36,7 +36,27 @@ async function fitFrame(buffer, template, index) {
     bottom = y;
   }
   if (right < 0) throw new Error(`Frame ${index} is empty after background removal.`);
+  return { left, right, top, bottom, width, height };
+}
 
+async function sequenceBounds(frames) {
+  const bounds = await frameBounds(frames[0], 0);
+  for (let i = 1; i < frames.length; i++) {
+    const next = await frameBounds(frames[i], i);
+    if (bounds.width !== next.width || bounds.height !== next.height) {
+      throw new Error(`Frame ${i} must match the aligned sequence dimensions.`);
+    }
+    bounds.left = Math.min(bounds.left, next.left);
+    bounds.top = Math.min(bounds.top, next.top);
+    bounds.right = Math.max(bounds.right, next.right);
+    bounds.bottom = Math.max(bounds.bottom, next.bottom);
+  }
+  return bounds;
+}
+
+async function fitFrame(buffer, template, index, sharedBounds) {
+  const keyed = sharedBounds ? buffer : await removeKeyableBackground(buffer);
+  const { left, right, top, bottom } = sharedBounds ?? await frameBounds(keyed, index);
   const fitted = await sharp(keyed)
     .extract({ left, top, width: right - left + 1, height: bottom - top + 1 })
     .resize(template.fitWidth, template.fitHeight, {
@@ -105,6 +125,8 @@ export async function packAssetFrames({ template, frames, id } = {}) {
   if (id !== template.assetClass || !["projectile", "placed_object", "effect"].includes(id)) {
     throw new Error("Asset id must match the template class.");
   }
+  const animated = template.templateId?.endsWith("_v2");
+  if (animated) validateAssetTemplate(template);
   const { columns, rows, cellWidth, cellHeight } = template;
   const count = columns * rows;
   if (!Array.isArray(frames) || frames.length !== count) {
@@ -118,8 +140,10 @@ export async function packAssetFrames({ template, frames, id } = {}) {
   const width = columns * cellWidth;
   const height = rows * cellHeight;
   const pixels = Buffer.alloc(width * height * 4);
+  // Motion frames are already transparent and share a canvas across clips.
+  const sharedBounds = animated ? await sequenceBounds(frames) : null;
   for (const [index, cell] of cells.entries()) {
-    const { data, info } = await fitFrame(frames[index], template, index);
+    const { data, info } = await fitFrame(frames[index], template, index, sharedBounds);
     const x = cell.x + Math.floor((cellWidth - info.width) / 2);
     const y = cell.y + Math.floor((cellHeight - info.height) / 2);
     const stride = info.width * 4;

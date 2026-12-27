@@ -119,7 +119,7 @@ export async function buildEffectArt(options = {}) {
   for (const asset of assets) {
     const id = asset.assetClass;
     const prompt = asset.prompt.trim();
-    const template = await resolveTemplate(id);
+    const template = await resolveTemplate(id, 2);
     if (
       !isPlainObject(template) ||
       template.assetClass !== id ||
@@ -145,6 +145,7 @@ export async function buildEffectArt(options = {}) {
     let frameIndex = 0;
     const frames = await resolveFrames({
       assetClass: id,
+      template,
       count,
       prompt,
       seed,

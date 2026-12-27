@@ -101,3 +101,12 @@ test("rejects missing template, missing frames, empty keyed frames, unsafe ids a
   input.frames[2] = await still();
   await assert.rejects(packAssetFrames(input), /Frame 2 is empty/);
 });
+
+test("v2 rejects frames on different canvases", async () => {
+  const { loadAssetTemplate } = await import("./asset-templates.mjs");
+  const template = await loadAssetTemplate("projectile", 2);
+  const frame = await still(colors[0]);
+  const frames = Array(template.columns).fill(frame);
+  frames[3] = await sharp(frame).resize(31, 32).png().toBuffer();
+  await assert.rejects(packAssetFrames({ template, frames, id: "projectile" }), /Frame 3.*dimensions/);
+});

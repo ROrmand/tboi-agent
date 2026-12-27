@@ -1,0 +1,52 @@
+{
+  "templateId": "placed_object_v2",
+  "assetClass": "placed_object",
+  "columns": 24,
+  "rows": 1,
+  "cellWidth": 32,
+  "cellHeight": 32,
+  "pivotX": 16,
+  "pivotY": 16,
+  "fitWidth": 30,
+  "fitHeight": 30,
+  "fps": 30,
+  "defaultAnimation": "Idle",
+  "animations": [
+    {
+      "name": "Idle",
+      "loop": true,
+      "frames": [
+        { "index": 0, "delay": 2 },
+        { "index": 1, "delay": 2 },
+        { "index": 2, "delay": 2 },
+        { "index": 3, "delay": 2 },
+        { "index": 4, "delay": 2 },
+        { "index": 5, "delay": 2 },
+        { "index": 6, "delay": 2 },
+        { "index": 7, "delay": 2 },
+        { "index": 8, "delay": 2 },
+        { "index": 9, "delay": 2 },
+        { "index": 10, "delay": 2 },
+        { "index": 11, "delay": 2 }
+      ]
+    },
+    {
+      "name": "Arm",
+      "loop": true,
+      "frames": [
+        { "index": 12, "delay": 2 },
+        { "index": 13, "delay": 2 },
+        { "index": 14, "delay": 2 },
+        { "index": 15, "delay": 2 },
+        { "index": 16, "delay": 2 },
+        { "index": 17, "delay": 2 },
+        { "index": 18, "delay": 2 },
+        { "index": 19, "delay": 2 },
+        { "index": 20, "delay": 2 },
+        { "index": 21, "delay": 2 },
+        { "index": 22, "delay": 2 },
+        { "index": 23, "delay": 2 }
+      ]
+    }
+  ]
+}

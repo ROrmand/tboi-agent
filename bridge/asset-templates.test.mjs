@@ -65,3 +65,27 @@ test("burst must play once and cover each cell in order with positive delays", a
     assert.throws(() => invalid({ frames }), /index|delay/);
   }
 });
+
+test("v2 clips enforce fixed counts, loops and delays", async () => {
+  await assert.rejects(loadAssetTemplate("effect", 3), /unsupported version/);
+  for (const [id, names, count, delay] of [
+    ["projectile", ["Idle"], 8, 2],
+    ["placed_object", ["Idle", "Arm"], 12, 2],
+    ["effect", ["Play"], 12, 1],
+  ]) {
+    const template = await loadAssetTemplate(id, 2);
+    assert.equal(template.columns, count * names.length);
+    assert.equal(template.rows, 1);
+    let index = 0;
+    assert.deepEqual(template.animations, names.map(name => ({
+      name, loop: name !== "Play",
+      frames: Array.from({ length: count }, () => ({ index: index++, delay })),
+    })));
+    const clip = template.animations.at(-1);
+    clip.loop = !clip.loop;
+    assert.throws(() => validateAssetTemplate(template), /loop|one-shot/);
+    clip.loop = !clip.loop;
+    clip.frames[0].delay++;
+    assert.throws(() => validateAssetTemplate(template), /delay/);
+  }
+});

@@ -80,3 +80,32 @@ test("fixed counts and string inputs are checked before generation", async () =>
   const frames = await generateAssetFrames({ ...input, assetClass: "projectile", count: 1 });
   assert.equal(frames.length, 1);
 });
+
+test("v2 reuses one keyed still for both placed object clips", async () => {
+  const still = await sharp({
+    create: { width: 8, height: 8, channels: 4, background: "white" },
+  }).composite([{ input: { create: { width: 4, height: 4, channels: 4, background: "red" } } }])
+    .png().toBuffer();
+  let requests = 0;
+  const clips = [];
+  const bases = [];
+  const options = {
+    nebiusClient: { async generateImage() { requests++; return still; } },
+    async animateSprite(base, clip) {
+      bases.push(base);
+      clips.push(clip);
+      return Array(clip.count).fill(base);
+    },
+  };
+  const params = { ...input, assetClass: "placed_object", count: 24, backend: "nebius", options };
+  const frames = await generateAssetFrames(params);
+  assert.equal(requests, 1);
+  assert.equal(frames.length, 24);
+  assert.deepEqual(clips, ["Idle", "Arm"].map(clip => ({ assetClass: "placed_object", count: 12, clip })));
+  assert.equal(bases[0], bases[1]);
+  const alpha = await sharp(bases[0]).extractChannel("alpha").raw().toBuffer();
+  assert.equal(alpha[0], 0);
+  assert.equal(alpha[36], 255);
+  options.animateSprite = async () => [];
+  await assert.rejects(generateAssetFrames(params), { code: "INVALID_ASSET_FRAMES" });
+});

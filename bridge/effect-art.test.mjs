@@ -192,3 +192,41 @@ test("generate in template order and package plain object Buffer files with safe
     "Packing effect frames",
   ]);
 });
+
+test("builds select v2 grids and preserve motion across clips in one row", async () => {
+  const ids = ["projectile", "placed_object", "effect"];
+  const sharp = (await import("sharp")).default;
+  const sprite = async (left, width) => sharp({
+    create: { width: 32, height: 32, channels: 4, background: "transparent" },
+  }).composite([{
+    input: { create: { width, height: 10, channels: 4, background: "red" } }, left, top: 11,
+  }]).png().toBuffer();
+  const first = await sprite(1, 5);
+  const last = await sprite(21, 10);
+  const { extraFiles } = await buildEffectArt({
+    assets: ids.map(assetClass => ({ assetClass, prompt: "spark" })),
+    async generateAssetFrames({ count }) {
+      return [...Array(count - 1).fill(first), last];
+    },
+  });
+  for (const [id, count, names, duration] of [
+    ["projectile", 8, ["Idle"], 16],
+    ["placed_object", 24, ["Idle", "Arm"], 24],
+    ["effect", 12, ["Play"], 12],
+  ]) {
+    const xml = extraFiles[`effects/${id}.anm2`].toString();
+    assert.match(xml, /Fps="30"/);
+    for (const name of names) {
+      assert.ok(xml.includes(`<Animation Name="${name}" FrameNum="${duration}" Loop="${name !== "Play"}">`));
+    }
+    const crops = [...xml.matchAll(/XCrop="(\d+)" YCrop="0"/g)];
+    assert.deepEqual(crops.map(match => Number(match[1])), Array.from({ length: count }, (_, i) => i * 32));
+    const { data, info } = await sharp(extraFiles[`effects/${id}.png`])
+      .extractChannel("alpha").raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height], [count * 32, 32]);
+    const row = data.subarray(16 * info.width, 17 * info.width);
+    assert.deepEqual([...row.subarray(0, 32).keys()].filter(x => row[x]), [1, 2, 3, 4, 5]);
+    assert.deepEqual([...row.subarray(-32).keys()].filter(x => row.at(x - 32)),
+      Array.from({ length: 10 }, (_, i) => 21 + i));
+  }
+});

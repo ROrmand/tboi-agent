@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { loadAssetTemplate, validateAssetTemplate } from "./asset-templates.mjs";
 import {
   createStillGenerator,
   DETERMINISTIC_PNG_OPTIONS,
   generatePlaceholderBaseTearBuffer,
+  removeKeyableBackground,
   WorkbenchArtError,
 } from "./workbench-art.mjs";
 
@@ -26,10 +28,15 @@ async function placeholderFrame({ prompt, seed }) {
 }
 
 export async function generateAssetFrames({
-  assetClass, count, prompt, seed, backend = "placeholder", onProgress, options = {},
+  assetClass, count, prompt, seed, backend = "placeholder", onProgress, options = {}, template,
 }) {
-  if (typeof assetClass !== "string" || !Object.hasOwn(POSES, assetClass) ||
-      count !== POSES[assetClass].length) {
+  if (typeof assetClass !== "string" || !Object.hasOwn(POSES, assetClass)) {
+    throw new WorkbenchArtError("INVALID_ASSET_FRAMES", "Invalid asset class or frame count.");
+  }
+  template = template == null
+    ? await loadAssetTemplate(assetClass, count === POSES[assetClass].length ? 1 : 2)
+    : validateAssetTemplate(template);
+  if (template.assetClass !== assetClass || count !== template.columns) {
     throw new WorkbenchArtError("INVALID_ASSET_FRAMES", "Invalid asset class or frame count.");
   }
   if (typeof prompt !== "string" || !prompt.trim() || typeof seed !== "string") {
@@ -41,8 +48,10 @@ export async function generateAssetFrames({
     ? placeholderFrame
     : await createStillGenerator(backend, options);
   const label = assetClass.replace("_", " ");
+  const animated = template.templateId.endsWith("_v2");
   const frames = [];
-  for (const pose of POSES[assetClass]) {
+  const poses = animated ? POSES[assetClass].slice(0, 1) : POSES[assetClass];
+  for (const pose of poses) {
     onProgress?.(`Generating ${label} frame ${frames.length + 1} of ${count}`);
     const frame = await generate({
       prompt: `One centered isolated pixel art ${label}: ${prompt.trim()}. Pose: ${pose}. ` +
@@ -56,5 +65,22 @@ export async function generateAssetFrames({
     }
     frames.push(Buffer.isBuffer(frame) ? frame : Buffer.from(frame));
   }
-  return frames;
+  if (!animated) return frames;
+
+  const basePng = await removeKeyableBackground(frames[0]);
+  const animateSprite = options.animateSprite ??
+    (await import(new URL("./animation-motion.mjs", import.meta.url))).animateSprite;
+  const sequence = [];
+  for (const { name: clip, frames: timeline } of template.animations) {
+    const images = await animateSprite(basePng, { assetClass, count: timeline.length, clip });
+    if (!Array.isArray(images) || images.length !== timeline.length ||
+        images.findIndex(image => !Buffer.isBuffer(image) || !image.length) !== -1) {
+      throw new WorkbenchArtError("INVALID_ASSET_FRAMES", `Invalid ${clip} animation frames.`);
+    }
+    for (const image of images) {
+      sequence.push(image);
+      if (sequence.length > 1) onProgress?.(`Generating ${label} frame ${sequence.length} of ${count}`);
+    }
+  }
+  return sequence;
 }
