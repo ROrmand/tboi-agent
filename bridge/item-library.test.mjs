@@ -44,6 +44,37 @@ test("publishes one current package and the complete supplied conversation acros
   assert.deepEqual(await createItemLibrary({ rootDir }).list(), [current]);
 });
 
+test("conversation and library saves keep the newest three distinct preview sets and all text", async (t) => {
+  const { rootDir, itemId, stage, library } = await fixture(t);
+  const conversationId = "item-" + itemId;
+  const image = (id, suffix) => ({ id, dataUrl: "data:image/png;base64,iVBORw0KGgo" + suffix });
+  const messages = ["A", "B", "C", "D", "C"].map((suffix, i) => ({
+    role: "assistant", content: "Reply " + i, previews: [image("icon", "A"), image("tear", suffix)],
+  }));
+  messages.push({ role: "user", content: "Again", references: ["data:image/webp;base64,UklGRg=="] },
+    { role: "assistant", content: "No art", previews: [] });
+  const original = structuredClone(messages);
+  const expected = structuredClone(messages);
+  delete expected[0].previews;
+  delete expected[2].previews;
+  const input = { conversationId, itemId, messages, turnKind: "artwork", failed: false };
+  await library.conversations.put(input);
+  await library.put({ ...input, packageDir: await stage("Charm"), installed: true });
+  assert.deepEqual(messages, original);
+  for (const dir of ["conversations", "library"]) {
+    const record = JSON.parse(await readFile(path.join(rootDir, dir, conversationId + ".json"), "utf8"));
+    assert.deepEqual(record.messages, expected);
+  }
+  const reopened = createItemLibrary({ rootDir });
+  assert.deepEqual((await reopened.conversations.get(conversationId)).messages, expected);
+  const current = await reopened.get(itemId);
+  assert.deepEqual(current.messages, expected);
+  assert.equal(current.installed, true);
+  assert.equal((await readItemPackage(current.packageDir)).manifestMatches, true);
+  messages[0].previews[0].dataUrl = "file:///bad.png";
+  await assert.rejects(library.conversations.put(input), /preview/);
+});
+
 test("installed history survives multiple local edits and clears when the latest version installs", async (t) => {
   const { stage, library, itemId } = await fixture(t);
   const input = { itemId, messages: [], packageDir: await stage("Charm") };

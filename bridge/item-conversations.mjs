@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { assertValidItemId } from "./item-package.mjs";
+
+const PREVIEW_HISTORY_LIMIT = 3;
 
 export function checkConversationId(id) {
   if (typeof id !== "string" || !/^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|item-[a-z][a-z0-9_-]{1,47})$/.test(id)) {
@@ -74,7 +77,7 @@ export function isAssetPreviewUrl(url) {
 
 export function chat(messages) {
   if (!Array.isArray(messages)) throw new Error("Invalid messages");
-  return messages.map(({ role, content, references, previews }) => {
+  const normalized = messages.map(({ role, content, references, previews }) => {
     if (!["user", "assistant"].includes(role) || typeof content !== "string") {
       throw new Error("Invalid chat message");
     }
@@ -93,5 +96,18 @@ export function chat(messages) {
     }
     return { role, content, references };
   });
+
+  // Validate even expired previews. Keep each ordered set on its newest reply only.
+  const retained = [];
+  for (let i = normalized.length - 1; i >= 0; i--) {
+    const { previews } = normalized[i];
+    if (!previews?.length) continue;
+    if (retained.length === PREVIEW_HISTORY_LIMIT || retained.some(set => isDeepStrictEqual(set, previews))) {
+      delete normalized[i].previews;
+    } else {
+      retained.push(previews);
+    }
+  }
+  return normalized;
 }
 

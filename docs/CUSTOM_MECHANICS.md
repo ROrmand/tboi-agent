@@ -4,6 +4,8 @@ Describe what should happen in the room. The workbench infers the trigger, targe
 
 ## What to expect
 
+Chat and library saves keep every message and your reference images. Each conversation keeps the three most recent distinct sets of assistant previews. When a reply repeats the same images with the same asset IDs in the same order, only the latest reply keeps those previews. Older replies keep their text. This limit leaves the current item's artwork and package intact.
+
 The model should first try to deliver the complete wish using combinations of Isaac and REPENTOGON operations. It can write new Lua. The five original effects remain compatibility examples. They do not define the range of model-authored items.
 
 | Result | What it means |
