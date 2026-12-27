@@ -89,3 +89,17 @@ test("rejects duplicate numbers, gaps, disguised images, empty and mismatched fr
   await writeFile(file, await sharp(buffers[0]).resize(4, 2).png().toBuffer());
   await assert.rejects(buildAnm2(numbered), /dimensions/);
 });
+
+test("packs RGB fixtures through the production packer after keying and previews the finished tear clip", async t => {
+  const { numbered, names, dir } = await fixture(t);
+  for (const [i, name] of names.entries()) {
+    const frame = await sharp({ create: { width: 32, height: 32, channels: 3, background: "white" } })
+      .composite([{ input: { create: { width: 16, height: 16, channels: 3, background: { r: 20 * i, g: 0, b: 64 } } },
+        left: 8, top: 8 }]).png().toBuffer();
+    await writeFile(path.join(dir, name), await sharp(frame).removeAlpha().png().toBuffer());
+  }
+  const result = await buildAnm2([...numbered, "--key-background", "--preview"]);
+  assert.equal((await sharp(await readFile(result.atlas)).metadata()).height, 416);
+  assert.match(await readFile(result.anm2, "utf8"), /Name="RegularTear13" FrameNum="16"/);
+  assert.equal((await sharp(await readFile(result.preview)).metadata()).pages, 8);
+});

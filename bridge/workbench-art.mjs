@@ -1075,7 +1075,7 @@ function buildBaseTearPrompt({ name, prompt, quality }) {
   const titleText = String(name || "Custom Tear").trim() || "Custom Tear";
   const descText = String(prompt || "glowing tear orb").trim() || "glowing tear orb";
   return (
-    `One single centered pixel art Binding of Isaac tear projectile orb for ${titleText}: ` +
+    `Isolated on a huge blank white background, one tiny centered pixel art tear projectile orb for ${titleText}: ` +
     `${descText}. Quality ${quality}. Single isolated teardrop orb, bold dark outline, ` +
     `limited palette, pure solid white background, no spritesheet, no multiple frames, no grid, no text, no shadow.`
   );
@@ -1268,9 +1268,9 @@ export async function createStillGenerator(backend, options) {
     );
   }
 
-  return async ({ prompt, negative, seed }) => {
+  const generate = async ({ prompt, negative, seed, guide }) => {
     try {
-      return await generateImage({ baseUrl, checkpoint, prompt, negative, seed, width: 512, height: 512 });
+      return await generateImage({ baseUrl, checkpoint, prompt, negative, seed, guide, width: 512, height: 512 });
     } catch (error) {
       if (error instanceof WorkbenchArtError) throw error;
       throw new WorkbenchArtError(
@@ -1279,6 +1279,13 @@ export async function createStillGenerator(backend, options) {
       );
     }
   };
+  if (options.refineAnimation ?? env.COMFYUI_ANIMATION_REFINE === "1") {
+    generate.refine = async (frames, request) => {
+      const { refineFrames } = await import("./animation-motion.mjs");
+      return refineFrames(frames, generate, request);
+    };
+  }
+  return generate;
 }
 
 export async function generateWorkbenchArt({
@@ -1323,6 +1330,7 @@ export async function generateWorkbenchArt({
   let fallbackReason = null;
   let iconBuffer;
   let baseTearBuffer = null;
+  let refine;
 
   const runPlaceholder = async () => {
     onProgress?.("Generating item icon");
@@ -1370,6 +1378,7 @@ export async function generateWorkbenchArt({
           label: "base tear",
         });
         baseTearBuffer = await removeKeyableBackground(rawTear, options.keying || {});
+        refine = generate.refine;
       }
     } catch (error) {
       if (options.fallbackToPlaceholder === true) {
@@ -1396,7 +1405,18 @@ export async function generateWorkbenchArt({
   let tearResult = null;
   if (customTears && baseTearBuffer) {
     const { animateSprite } = await import("./animation-motion.mjs");
-    const frames = await animateSprite(baseTearBuffer, { assetClass: "tear", count: 8 });
+    let frames = await animateSprite(baseTearBuffer, { assetClass: "tear", count: 8 });
+    if (refine) {
+      onProgress?.("Refining tear frames");
+      try {
+        frames = await refine(frames, {
+          prompt: tearPrompt, negative: BASE_TEAR_NEGATIVE_PROMPT,
+          seed: Number.parseInt(sha256Hex(baseTearBuffer).slice(0, 7), 16),
+        });
+      } catch {
+        onProgress?.("ComfyUI refinement unavailable. Using the original motion frames.");
+      }
+    }
     const packed = await packAnimatedTearAtlas(frames, {
       templatePath: options.templatePath,
       spritesheetPath: options.spritesheetPath,

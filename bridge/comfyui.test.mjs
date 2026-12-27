@@ -43,3 +43,19 @@ test('ComfyUI preflight gives a clear unavailable-service error before generatio
 test('ComfyUI preflight accepts a healthy local service', async () => {
   await withServer(200, assertComfyUiReady);
 });
+
+test("ComfyUI uses a temporary guide, VAE encoding and low denoise for motion", async t => {
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.endsWith("/upload/image")) {
+      assert.equal(init.body.get("type"), "temp");
+      return Response.json({ name: init.body.get("image").name, type: "temp" });
+    }
+    const { prompt } = JSON.parse(init.body);
+    assert.match(prompt[8].inputs.image, /\.png \[temp\]$/);
+    assert.equal(prompt[4].class_type, "VAEEncode");
+    assert.equal(prompt[5].inputs.denoise, 0.2);
+    assert.equal(prompt[7].class_type, "PreviewImage");
+    return Response.json({});
+  });
+  await assert.rejects(generateComfyImage({ baseUrl: "http://example.invalid", guide: Buffer.from("guide") }), /prompt ID/);
+});

@@ -17,13 +17,35 @@ export async function assertComfyUiReady(baseUrl) {
   }
 }
 
-export async function generateComfyImage({ baseUrl, checkpoint, prompt, negative, width = 512, height = 512, seed, onStage = () => {} }) {
+export async function generateComfyImage({ baseUrl, checkpoint, prompt, negative, width = 512, height = 512, seed, guide, denoise = 0.2, onStage = () => {} }) {
   const url = baseUrl.replace(/\/$/, "");
   const clientId = `nebius-isaac-${randomUUID()}`;
+  const workflow = buildWorkflow(checkpoint, prompt, negative, width, height, seed);
+  if (guide !== undefined) {
+    if (!Buffer.isBuffer(guide) || !guide.length || !Number.isFinite(denoise) || denoise <= 0 || denoise > 1) {
+      throw new Error("Expected a guide image and denoise strength in (0, 1].");
+    }
+    const form = new FormData();
+    const filename = `${clientId}.png`;
+    form.append("image", new Blob([guide], { type: "image/png" }), filename);
+    form.append("type", "temp");
+    const uploaded = await fetch(`${url}/upload/image`, {
+      method: "POST", body: form, signal: AbortSignal.timeout(30000),
+    });
+    if (!uploaded.ok) throw new Error(`ComfyUI guide upload failed (${uploaded.status}).`);
+    const result = await uploaded.json();
+    if (result.name !== filename || result.type !== "temp" || result.subfolder) {
+      throw new Error("Unexpected ComfyUI guide path.");
+    }
+    workflow["8"] = { class_type: "LoadImage", inputs: { image: `${filename} [temp]` } };
+    workflow["4"] = { class_type: "VAEEncode", inputs: { pixels: ["8", 0], vae: ["1", 2] } };
+    workflow["5"].inputs.denoise = denoise;
+    workflow["7"] = { class_type: "PreviewImage", inputs: { images: ["6", 0] } };
+  }
   const response = await fetch(`${url}/prompt`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: clientId, prompt: buildWorkflow(checkpoint, prompt, negative, width, height, seed) }),
+    body: JSON.stringify({ client_id: clientId, prompt: workflow }),
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error(`ComfyUI is unavailable (${response.status}). Start it at ${url}.`);

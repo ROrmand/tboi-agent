@@ -109,3 +109,29 @@ test("v2 reuses one keyed still for both placed object clips", async () => {
   options.animateSprite = async () => [];
   await assert.rejects(generateAssetFrames(params), { code: "INVALID_ASSET_FRAMES" });
 });
+
+test("opt-in ComfyUI refinement uses one seed and falls back to the entire original sequence", async () => {
+  const still = await sharp({ create: { width: 32, height: 32, channels: 4, background: "white" } })
+    .composite([{ input: { create: { width: 16, height: 16, channels: 4, background: "red" } } }])
+    .png().toBuffer();
+  const seeds = [];
+  const options = {
+    env: { COMFYUI_ANIMATION_REFINE: "1" },
+    comfyuiClient: {
+      async assertReady() {},
+      async generateImage({ guide, seed }) {
+        if (!guide) return still;
+        seeds.push(seed);
+        if (seeds.length === 3) throw new Error("offline");
+        return still;
+      },
+    },
+  };
+  const request = { ...input, count: 12, backend: "comfyui", options };
+  const fallback = await generateAssetFrames(request);
+  assert.equal(seeds.length, 3);
+  assert.equal(new Set(seeds).size, 1);
+  options.refineAnimation = false;
+  assert.deepEqual(fallback, await generateAssetFrames(request));
+  assert.equal(seeds.length, 3);
+});

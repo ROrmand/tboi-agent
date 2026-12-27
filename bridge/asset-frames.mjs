@@ -54,7 +54,8 @@ export async function generateAssetFrames({
   for (const pose of poses) {
     onProgress?.(`Generating ${label} frame ${frames.length + 1} of ${count}`);
     const frame = await generate({
-      prompt: `One centered isolated pixel art ${label}: ${prompt.trim()}. Pose: ${pose}. ` +
+      prompt: (animated ? "Isolated on a huge blank white background, " : "") +
+        `One centered isolated pixel art ${label}: ${prompt.trim()}. Pose: ${pose}. ` +
         "Bold dark outline, limited palette, solid white background, no spritesheet, no multiple frames, no grid, no text, no shadow.",
       negative: "spritesheet, sprite sheet, multiple frames, grid, text, multiple objects, scenery",
       label,
@@ -80,6 +81,14 @@ export async function generateAssetFrames({
     for (const image of images) {
       sequence.push(image);
       if (sequence.length > 1) onProgress?.(`Generating ${label} frame ${sequence.length} of ${count}`);
+    }
+  }
+  if (generate.refine) {
+    onProgress?.(`Refining ${label} frames`, "refine");
+    try {
+      return await generate.refine(sequence, { prompt, seed: sharedSeed });
+    } catch {
+      onProgress?.("ComfyUI refinement unavailable. Using the original motion frames.", "fallback");
     }
   }
   return sequence;

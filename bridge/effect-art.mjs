@@ -150,7 +150,11 @@ export async function buildEffectArt(options = {}) {
       prompt,
       seed,
       backend,
-      onProgress: () => onProgress?.(`Generating ${id} frame ${++frameIndex} of ${count}`),
+      onProgress: (_, stage) => {
+        if (stage === "refine") return onProgress?.(`Refining ${id} frames`);
+        if (stage === "fallback") return onProgress?.(`Using original ${id} motion frames`);
+        return onProgress?.(`Generating ${id} frame ${++frameIndex} of ${count}`);
+      },
     });
     if (!Array.isArray(frames) || frames.length !== count || !frames.every(isNonEmptyBytes)) {
       throw new ItemAuthorError(

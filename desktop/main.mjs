@@ -469,7 +469,7 @@ async function handleGenerateArt(rawInput = {}) {
             anm2Sha256: result.tear.anm2Sha256,
             dataUrl: await assetPreviewDataUrl(result.tear.atlasBuffer, result.tear.anm2Xml),
             defaultAnimation: "RegularTear6",
-            variantCount: result.tear.variants.length,
+            variantCount: new Set(result.tear.variants.map(variant => variant.name)).size,
             variants: result.tear.variants.map((variant) => ({
               name: variant.name,
               cellIndex: variant.cellIndex,

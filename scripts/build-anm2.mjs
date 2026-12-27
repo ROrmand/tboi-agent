@@ -3,6 +3,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { packAssetFrames } from "../bridge/asset-packer.mjs";
+import { loadAssetTemplate } from "../bridge/asset-templates.mjs";
+import { renderAssetPreview } from "../bridge/asset-preview.mjs";
 import * as art from "../bridge/workbench-art.mjs";
 
 const counts = { tear: 8, projectile: 8, placed_object: 24, effect: 12 };
@@ -68,7 +70,7 @@ function isStillPng(bytes) {
   return false;
 }
 
-async function readFrames({ directory, asset, files }) {
+async function readFrames({ directory, asset, files }, keyBackground) {
   if (typeof asset !== "string" || !Object.hasOwn(counts, asset)) {
     throw new Error("Expected asset tear, projectile, placed_object or effect.");
   }
@@ -83,25 +85,24 @@ async function readFrames({ directory, asset, files }) {
     if (!isStillPng(bytes)) throw new Error(`Expected a single transparent PNG frame: ${file}`);
     const image = sharp(bytes, { limitInputPixels: 4096 ** 2 });
     const { format, width, height, hasAlpha, pages } = await image.metadata();
-    if (format !== "png" || !hasAlpha || pages > 1) {
+    if (format !== "png" || (!hasAlpha && !keyBackground) || pages > 1) {
       throw new Error(`Expected a transparent PNG frame: ${file}`);
     }
     size ??= [width, height];
     if (size[0] !== width || size[1] !== height) throw new Error(`Frame dimensions differ: ${file}`);
-    const alpha = await image.extractChannel("alpha").raw().toBuffer();
+    const frame = keyBackground ? await art.removeKeyableBackground(bytes) : bytes;
+    const alpha = await sharp(frame).extractChannel("alpha").raw().toBuffer();
     if (!alpha.includes(0) || !alpha.some(value => value > 0)) {
       throw new Error(`Frame must have transparent and visible pixels: ${file}`);
     }
-    frames.push(bytes);
+    frames.push(frame);
   }
   return frames;
 }
 
 async function pack(asset, frames) {
   if (asset === "tear") return art.packAnimatedTearAtlas(frames, { spritesheetPath: "tear.png" });
-  const name = asset === "effect" ? "effect_burst" : asset;
-  const url = new URL(`../content-contract/${name}_v2.json`, import.meta.url);
-  const template = JSON.parse(await readFile(url, "utf8"));
+  const template = await loadAssetTemplate(asset, 2);
   return packAssetFrames({ template, frames, id: asset });
 }
 
@@ -109,22 +110,34 @@ export async function buildAnm2(args, packFrames = pack) {
   const { values, tokens } = parseArgs({ args, tokens: true, options: {
     manifest: { type: "string" }, frames: { type: "string" },
     asset: { type: "string" }, out: { type: "string" },
+    preview: { type: "boolean" }, "key-background": { type: "boolean" },
   } });
   if (!values.out?.trim() || tokens.length !== Object.keys(values).length) throw new Error(usage);
   const sequence = await readSequence(values);
   const { asset } = sequence;
-  const { atlasBuffer, anm2Xml } = await packFrames(asset, await readFrames(sequence));
+  const { atlasBuffer, anm2Xml } = await packFrames(asset, await readFrames(sequence, values["key-background"]));
+  const preview = values.preview && await renderAssetPreview(atlasBuffer, anm2Xml);
   await mkdir(values.out, { recursive: true });
   const atlas = path.join(values.out, `${asset}.png`);
   const anm2 = path.join(values.out, `${asset}.anm2`);
-  await writeFile(atlas, atlasBuffer, { flag: "wx" });
+  const outputs = { atlas, anm2 };
+  const written = [];
+  async function save(file, data) {
+    await writeFile(file, data, { flag: "wx" });
+    written.push(file);
+  }
   try {
-    await writeFile(anm2, anm2Xml, { flag: "wx" });
+    await save(atlas, atlasBuffer);
+    await save(anm2, anm2Xml);
+    if (preview) {
+      outputs.preview = path.join(values.out, `${asset}.webp`);
+      await save(outputs.preview, preview);
+    }
   } catch (error) {
-    await unlink(atlas);
+    await Promise.all(written.map(file => unlink(file)));
     throw error;
   }
-  return { atlas, anm2 };
+  return outputs;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
