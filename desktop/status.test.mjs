@@ -528,6 +528,20 @@ test("background art status clears independently and frame strips stay on the it
   assert.equal(notify, null);
 });
 
+test("item cards show animated tears and replay one-shot effects", async () => {
+  const dataUrl = "data:image/webp;base64,UklGRgAAAABXRUJQ";
+  const record = { ...item, tearDataUrl: dataUrl, effectPreviews: [{ id: "effect", dataUrl }] };
+  const ui = await fixture({ listItems: async () => [record], openItem: async () => record });
+  await ui.items.children[0].click();
+  const [, , , tear, effect] = ui.card.children[0].children[1].children;
+  assert.equal(tear.children[1].src, dataUrl);
+  assert.equal(effect.children[2].textContent, "Replay");
+  effect.children[1].src = "";
+  await effect.children[2].click();
+  assert.equal(effect.children[1].src, dataUrl);
+  ui.destroy();
+});
+
 function mockPictureApis(t) {
   const decoder = globalThis.ImageDecoder;
   globalThis.ImageDecoder = class {

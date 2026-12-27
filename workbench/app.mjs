@@ -247,7 +247,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     if (!Array.isArray(previews)) return;
     for (const preview of previews) {
       if (typeof preview?.id !== "string" || !preview.id.trim() || typeof preview.dataUrl !== "string" ||
-          !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(preview.dataUrl)) continue;
+          !/^data:image\/(?:png|webp);base64,[a-z0-9+/]+=*$/i.test(preview.dataUrl)) continue;
       const strip = element("span", "", "frames");
       const label = preview.id.trim().replaceAll("_", " ");
       const img = element("img");
@@ -255,6 +255,12 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       img.alt = frames ? `${label} frames` : label;
       img.addEventListener("error", () => { strip.hidden = true; });
       strip.replaceChildren(element("small", label), img);
+      if (preview.id === "effect" && preview.dataUrl.startsWith("data:image/webp;")) {
+        const replay = element("button", "Replay");
+        replay.type = "button";
+        replay.addEventListener("click", () => { img.src = preview.dataUrl; });
+        strip.appendChild(replay);
+      }
       parent.appendChild(strip);
     }
   }
@@ -276,7 +282,10 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     if (row) meta.push(timeLabel(record.updatedAt));
     else meta.push(record.installed ? "Installed" : record.previouslyInstalled ? "Earlier version installed" : "Not installed");
     copy.appendChild(element("small", meta.filter(Boolean).join(" · ")));
-    if (!row) appendPreviews(copy, record.effectPreviews, true);
+    if (!row) {
+      appendPreviews(copy, [{ id: "tear", dataUrl: record.tearDataUrl }], true);
+      appendPreviews(copy, record.effectPreviews, true);
+    }
     node.replaceChildren(slot, copy);
     if (row) {
       node.title = [record.name, record.description, record.updatedAt].join("\n");

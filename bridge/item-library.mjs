@@ -1,3 +1,4 @@
+import { readAssetPreviews } from "./asset-preview.mjs";
 import { chat, createConversationStore, checkConversationId } from "./item-conversations.mjs";
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
@@ -105,23 +106,18 @@ export function createItemLibrary({ rootDir }) {
           return true;
         },
       });
-      const { spec, iconPath, manifestMatches, tearAssets } = await readItemPackage(destination);
+      const { spec, iconPath, manifestMatches } = await readItemPackage(destination);
       assertValidItemSpec(spec);
       if (spec.itemId !== itemId) throw new Error("Package itemId mismatch");
       if (!manifestMatches) throw new ItemPackageError("INVALID_MANIFEST", "Package manifest mismatch");
       const { name, description, quality, itemType } = spec;
-      const effectPreviews = await Promise.all((spec.effectAssets ?? []).map(async ({ id, atlas }) => ({
-        id, dataUrl: `data:image/png;base64,${(await readFile(path.join(destination, atlas))).toString("base64")}`,
-      })));
-      const tear = tearAssets.find(asset => asset.path === (spec.tearAssets?.atlas ?? "tear.png"));
       const record = {
         itemId, name, description, quality, itemType, updatedAt: updatedAt ?? new Date().toISOString(),
         iconDataUrl: `data:image/png;base64,${(await readFile(iconPath)).toString("base64")}`,
         intent, messages: chat(messages), installed,
         ...(conversationId && { conversationId }),
         ...(!installed && (previous?.installed || previous?.previouslyInstalled) && { previouslyInstalled: true }),
-        ...(tear && { tearDataUrl: "data:image/png;base64," + (await readFile(path.join(destination, tear.path))).toString("base64") }),
-        ...(effectPreviews.length && { effectPreviews }),
+        ...await readAssetPreviews(destination, spec),
       };
       await publish({ ...record, generation }, previous);
       return { ...record, packageDir: destination };

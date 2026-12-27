@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createConversationStore } from "../bridge/item-conversations.mjs";
+import { createConversationStore, isAssetPreviewUrl } from "../bridge/item-conversations.mjs";
 import { classifyTurn, resumesDraft, recentMemory, answerQuestion } from "../bridge/item-dialogue.mjs";
 import { sanitizeAuthorErrorMessage, slugifyItemId } from "../bridge/item-author.mjs";
 import { ITEM_ID_PATTERN } from "../bridge/item-package.mjs";
@@ -54,7 +54,7 @@ function preview(item, kind) {
     ...(!animations ? [{ id: "icon", dataUrl: item?.iconDataUrl }] : []),
     { id: "tear", dataUrl: item?.tearDataUrl },
     ...(item?.effectPreviews ?? []),
-  ].filter(p => p.dataUrl?.startsWith("data:image/png;base64,iVBORw0KGgo"));
+  ].filter(p => isAssetPreviewUrl(p.dataUrl));
   if (!previews.length) return { content: animations
     ? "There are no saved animation sheets to preview." : "There is no saved artwork to preview." };
   return { content: animations

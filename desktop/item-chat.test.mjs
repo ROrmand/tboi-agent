@@ -367,15 +367,16 @@ test("local animation previews use saved sheets and long discussions disclose om
   const sample = await readItemPackage(path.resolve(import.meta.dirname, "../content-contract/samples/ember-charm"));
   const dataUrl = "data:image/png;base64," + (await readFile(sample.iconPath)).toString("base64");
   const effectPreviews = [{ id: "fire", dataUrl }];
+  const tearDataUrl = "data:image/webp;base64," + (await sharp(sample.iconPath).webp().toBuffer()).toString("base64");
   let prompt;
   const { chat, entries, calls } = fixture({
     getSession() { throw new Error("Local turns need no session"); },
     modelClient(request) { prompt = JSON.parse(request.prompt); return "A short answer."; },
   });
   entries.set("ember_charm", { itemId: "ember_charm", name: custom.name, intent: custom,
-    messages: Array(9).fill({ role: "user", content: "old" }), effectPreviews });
+    messages: Array(9).fill({ role: "user", content: "old" }), tearDataUrl, effectPreviews });
   const animation = await chat.send({ itemId: "ember_charm", message: "Show animations" });
-  assert.deepEqual(animation.messages.at(-1).previews, effectPreviews);
+  assert.deepEqual(animation.messages.at(-1).previews, [{ id: "tear", dataUrl: tearDataUrl }, ...effectPreviews]);
   const answer = await chat.send({ conversationId: animation.conversationId, message: "Should we change it?" });
   assert.match(answer.messages.at(-1).content, /older messages/);
   assert.equal(prompt.item.name, custom.name);

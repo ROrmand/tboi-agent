@@ -64,6 +64,14 @@ export function createConversationStore(rootDir) {
   };
 }
 
+export function isAssetPreviewUrl(url) {
+  if (typeof url !== "string") return false;
+  if (/^data:image\/png;base64,iVBORw0KGgo[a-zA-Z0-9+/]*={0,2}$/.test(url)) return true;
+  if (!/^data:image\/webp;base64,UklGR[a-zA-Z0-9+/]+={0,2}$/.test(url)) return false;
+  const header = Buffer.from(url.slice(23, 39), "base64");
+  return header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8, 12) === "WEBP";
+}
+
 export function chat(messages) {
   if (!Array.isArray(messages)) throw new Error("Invalid messages");
   return messages.map(({ role, content, references, previews }) => {
@@ -72,8 +80,7 @@ export function chat(messages) {
     }
     if (previews !== undefined) {
       if (role !== "assistant" || !Array.isArray(previews) || previews.some(p =>
-        typeof p?.id !== "string" || typeof p.dataUrl !== "string" ||
-        !/^data:image\/png;base64,iVBORw0KGgo[a-zA-Z0-9+/]*={0,2}$/.test(p.dataUrl))) {
+        typeof p?.id !== "string" || !isAssetPreviewUrl(p.dataUrl))) {
         throw new Error("Invalid asset preview");
       }
       return { role, content, previews: previews.map(({ id, dataUrl }) => ({ id, dataUrl })) };

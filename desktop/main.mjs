@@ -1,3 +1,4 @@
+import { assetPreviewDataUrl, readAssetPreviews } from "../bridge/asset-preview.mjs";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -23,7 +24,6 @@ import {
 import {
   computeBufferHash,
   isPathInside,
-  normalizeSafeRelativePath,
   PACKAGE_FILES,
 } from "../bridge/item-package.mjs";
 import { validateItemPackage } from "../bridge/item-validate.mjs";
@@ -120,18 +120,7 @@ async function inspectItemPackage(packageDir, meta = {}) {
     }
   }
 
-  let tearDataUrl = null;
-  const tearRel = spec?.tearAssets?.atlas || PACKAGE_FILES.TEAR_ATLAS;
-  try {
-    const safeTearRel = normalizeSafeRelativePath(tearRel, "tear atlas");
-    const tearFullPath = path.resolve(targetDir, safeTearRel);
-    if (isPathInside(targetDir, tearFullPath)) {
-      tearDataUrl = await readPngDataUrlOptional(tearFullPath);
-    }
-  } catch {
-    tearDataUrl = null;
-  }
-
+  const previews = validation.valid ? await readAssetPreviews(targetDir, spec) : {};
   const isSample = isSamplePackageDir(targetDir);
   const luaSha256 = lua ? computeBufferHash(Buffer.from(lua, "utf8")) : null;
   const reviewState =
@@ -157,7 +146,8 @@ async function inspectItemPackage(packageDir, meta = {}) {
     lua,
     luaSha256,
     iconDataUrl,
-    tearDataUrl,
+    tearDataUrl: null,
+    ...previews,
     validation,
     isSample,
     reviewState,
@@ -477,7 +467,7 @@ async function handleGenerateArt(rawInput = {}) {
             pixelsSha256: result.tear.pixelsSha256,
             atlasSha256: result.tear.atlasSha256,
             anm2Sha256: result.tear.anm2Sha256,
-            dataUrl: result.tear.dataUrl,
+            dataUrl: await assetPreviewDataUrl(result.tear.atlasBuffer, result.tear.anm2Xml),
             defaultAnimation: "RegularTear6",
             variantCount: result.tear.variants.length,
             variants: result.tear.variants.map((variant) => ({
