@@ -542,6 +542,66 @@ test("item cards show animated tears and replay one-shot effects", async () => {
   ui.destroy();
 });
 
+test("storyboard plays saved clips in order, clears on replay, completion, navigation and teardown", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clips = [
+    ["tear", "RegularTear6", 533], ["projectile", "Idle", 533],
+    ["placed_object", "Idle", 800], ["placed_object", "Arm", 800], ["effect", "Play", 400],
+  ];
+  const storyboard = clips.map(([asset, clip]) => ({
+    asset, clip, event: "hit", description: "Spark", motion: "pulse", end: "timeout",
+  }));
+  const url = i => "data:image/webp;base64,AAA" + i;
+  const record = { ...item, installed: false, intent: { storyboard }, tearDataUrl: url(0),
+    effectPreviews: ["projectile", "placed_object_idle", "placed_object_arm", "effect"]
+      .map((id, i) => ({ id, dataUrl: url(i + 1) })).reverse() };
+  const ui = await fixture({ listItems: async () => [record], openItem: async () => record });
+  await ui.items.children[0].click();
+  const [, list, note, screen, actions] = ui.card.children[1].children;
+  const [play, edit] = actions.children;
+  assert.equal(play.disabled, false);
+  assert.match(note.textContent, /30 fps/);
+  assert.equal(list.children.length, 5);
+  edit.click();
+  assert.match(ui.message.value, /storyboard/);
+  ui.message.value = "Make the spark blue";
+  edit.click();
+  assert.equal(ui.message.value, "Make the spark blue");
+  play.click();
+  const first = screen.children[0].src;
+  t.mock.timers.tick(300);
+  play.click();
+  assert.notEqual(screen.children[0].src, first);
+  for (const [i, [, , duration]] of clips.entries()) {
+    t.mock.timers.tick(duration - 1);
+    assert.equal(screen.children.length, 1);
+    assert.ok(screen.children[0].src.endsWith(url(i).split(",")[1]));
+    assert.equal(list.children[i].getAttribute("aria-current"), "step");
+    t.mock.timers.tick(1);
+  }
+  assert.deepEqual(screen.children, []);
+  play.click();
+  await ui.items.children[0].click();
+  t.mock.timers.tick(533);
+  assert.deepEqual(screen.children, []);
+  const [, , , nextScreen, nextActions] = ui.card.children[1].children;
+  nextActions.children[0].click();
+  ui.destroy();
+  t.mock.timers.tick(533);
+  assert.deepEqual(nextScreen.children, []);
+});
+
+test("storyboard keeps stages readable when a saved animation is unavailable", async () => {
+  const record = { ...item, intent: { storyboard: [{ asset: "effect", clip: "Play", description: "Flash" }] },
+    effectPreviews: [{ id: "effect", dataUrl: "https://example.org/flash.webp" }] };
+  const ui = await fixture({ listItems: async () => [record], openItem: async () => record });
+  await ui.items.children[0].click();
+  const [, list, , , actions] = ui.card.children[1].children;
+  assert.equal(list.children[0].children[1].textContent, "Flash");
+  assert.equal(actions.children[0].disabled, true);
+  ui.destroy();
+});
+
 function mockPictureApis(t) {
   const decoder = globalThis.ImageDecoder;
   globalThis.ImageDecoder = class {

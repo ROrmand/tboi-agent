@@ -149,6 +149,14 @@ body:has(aside[hidden]) main { grid-column: 1/-1 }
 .activity[data-state=failed] summary,.activity li[data-state=failed] { color: var(--red) }
 .activity li[data-state=failed]::before { content: "×"; color: inherit }
 #card { filter: drop-shadow(2px 3px 0 #37211366) }
+.storyboard { margin-top: 12px; padding: 16px; border-radius: 8px; background: url("./grain.svg"),var(--paper) }
+.storyboard ol { margin: 10px 0; padding-left: 24px }
+.storyboard li { padding: 6px 10px; border-radius: 5px }
+.storyboard li[aria-current=step] { background: #fff6e7; color: var(--red) }
+.storyboard small { color: var(--muted) }
+.sequence-screen { display: grid; place-items: center; margin-top: 10px; height: 112px; border-radius: 6px; background: #fff6e780 }
+.sequence-screen img { height: 96px; image-rendering: pixelated }
+.storyboard .tools { margin-bottom: 0 }
 .item { background: url("./grain.svg"),var(--paper); clip-path: var(--tear); padding: 28px; gap: 25px }
 .item .slot { width: 86px }
 .item strong { font: 28px/1.2 var(--heading); margin-bottom: 8px; text-transform: uppercase }

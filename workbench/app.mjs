@@ -265,6 +265,70 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     }
   }
 
+  let stopSequence;
+  let playbackId = 0;
+
+  function appendStoryboard(card, record) {
+    const stages = record.intent?.storyboard;
+    if (!Array.isArray(stages) || !stages.length || stages.some(stage => !stage?.asset)) return;
+    const panel = element("section", "", "storyboard");
+    const list = element("ol");
+    const screen = element("div", "", "sequence-screen");
+    const play = element("button", "Play sequence");
+    const edit = element("button", "Edit in chat");
+    const previews = Array.isArray(record.effectPreviews) ? record.effectPreviews : [];
+    const sequence = stages.map(({ asset, clip, event, description, end, motion }) => {
+      const id = asset === "placed_object" ? (clip === "Arm" ? "placed_object_arm" : "placed_object_idle") : asset;
+      const url = asset === "tear" ? record.tearDataUrl : previews.find(p => p?.id === id)?.dataUrl;
+      const available = typeof url === "string" && /^data:image\/webp;base64,[a-z0-9+/]+=*$/i.test(url);
+      const ticks = asset === "placed_object" ? 24 : asset === "effect" ? 12 : 16;
+      const row = element("li");
+      const label = [event, String(asset).replaceAll("_", " "), clip].filter(Boolean).join(" · ");
+      row.replaceChildren(element("b", label), element("div", description),
+        element("small", [motion, end && `Ends on ${end}`, `${ticks} ticks`, !available && "Preview unavailable"].filter(Boolean).join(" · ")));
+      list.appendChild(row);
+      return { row, label, url, ticks, available };
+    });
+    play.disabled = sequence.some(stage => !stage.available);
+    let timer;
+    let active;
+    function clearStage() {
+      clearTimeout(timer);
+      screen.replaceChildren();
+      if (active) active.setAttribute("aria-current", "false");
+      active = null;
+    }
+    stopSequence = clearStage;
+    function show(index) {
+      clearStage();
+      if (index === sequence.length) return;
+      const { row, label, url, ticks } = sequence[index];
+      active = row;
+      row.setAttribute("aria-current", "step");
+      const img = element("img");
+      img.alt = label;
+      // Give each run its own image resource so a finished one-shot elsewhere can't freeze this clip.
+      img.src = url.replace(";base64,", `;playback=${++playbackId};base64,`);
+      screen.appendChild(img);
+      timer = setTimeout(() => show(index + 1), Math.round(ticks * 1000 / 30));
+    }
+    play.addEventListener("click", () => {
+      play.textContent = "Replay sequence";
+      show(0);
+    });
+    edit.addEventListener("click", () => {
+      if (!message.value.trim()) message.value = "Change the storyboard so that ";
+      controls();
+      message.focus();
+    });
+    const actions = element("div", "", "tools");
+    actions.replaceChildren(play, edit);
+    panel.replaceChildren(element("h3", "Storyboard"), list,
+      element("small", "Representative timing at 30 fps. In game, events determine when each stage ends."),
+      screen, actions);
+    card.appendChild(panel);
+  }
+
   function itemView(record, row) {
     const node = element(row ? "button" : "div", "", row ? "row" : "item");
     const slot = element("span", "?", "slot");
@@ -362,7 +426,10 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     }
     get("messages").replaceChildren(...messages.flat());
     get("package-actions").hidden = get("card").hidden = !current?.itemId || Boolean(pending);
+    stopSequence?.();
+    stopSequence = null;
     get("card").replaceChildren(...(current?.itemId ? [itemView(current, false)] : []));
+    if (current?.itemId && !pending) appendStoryboard(get("card"), current);
     if (follow) conversation.scrollTop = conversation.scrollHeight;
   }
 
@@ -646,7 +713,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     drafts.delete(key);
   }));
 
-  return { ready: load(), destroy() { unsubscribe?.(); unsubscribeArt?.(); } };
+  return { ready: load(), destroy() { stopSequence?.(); unsubscribe?.(); unsubscribeArt?.(); } };
 }
 
 if (typeof window !== "undefined") {
