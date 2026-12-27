@@ -3,6 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { LuaFactory } from "wasmoon";
 import {
+  ANIMATED_EFFECT_CLIPS,
   computePackageManifest,
   EFFECT_CLIPS,
   getDeclaredEffectAssetPaths,
@@ -873,6 +874,18 @@ function validateTearAnm2Xml(anm2Source, relPath) {
     });
   }
 
+  // Legacy clips may omit tracks, but a V2 animation cannot address a V1 sheet.
+  for (const clip of animationsEl.children) {
+    const tracks = clip.children.find(node => node.tag === "LayerAnimations");
+    if (tracks?.children.some(track => track.children.some(({ attrs }) =>
+      Number(attrs.YCrop) + Number(attrs.Height) > EXPECTED_TEAR_ATLAS_HEIGHT ||
+      Number(attrs.XCrop) + Number(attrs.Width) > EXPECTED_TEAR_ATLAS_WIDTH))) {
+      errors.push({ check: "images", code: "TEAR_ANM2_INVALID_CROP",
+        message: `${relPath} references frames outside the legacy tear atlas`, line: clip.line });
+      break;
+    }
+  }
+
   const declaredNames = new Set(
     animationsEl.children
       .filter((child) => child.tag === "Animation" && typeof child.attrs.Name === "string")
@@ -892,42 +905,65 @@ function validateTearAnm2Xml(anm2Source, relPath) {
   return errors;
 }
 
-function validateEffectAnm2Xml(source, asset, clips) {
-  const fail = (code, message) => [{ check: "images", code, message: `${asset.anm2}: ${message}` }];
+const animatedTearClips = Object.fromEntries(REQUIRED_TEAR_ANIMATIONS.map((name, row) =>
+  [name, Array.from({ length: 8 }, (_, col) => row * 8 + col)]));
+
+function validateAtlasAnm2(source, asset, clips, animated) {
+  const tear = asset.id === "tear";
+  const defaultName = tear ? EXPECTED_DEFAULT_TEAR_ANIMATION : Object.keys(clips)[0];
+  const fail = (code, message) => [{ check: "images", code: (tear ? "TEAR_ANM2_" : "EFFECT_ANM2_") + code, message: `${asset.anm2}: ${message}` }];
   const parsed = parseXmlDocument(source);
-  if (!parsed.ok) return fail("EFFECT_ANM2_MALFORMED", parsed.error);
+  if (!parsed.ok) return fail("MALFORMED", parsed.error);
   const { root } = parsed;
-  if (root.tag !== "AnimatedActor") return fail("EFFECT_ANM2_INVALID_ROOT", "Expected <AnimatedActor>");
+  if (root.tag !== "AnimatedActor") return fail("INVALID_ROOT", "Expected <AnimatedActor>");
 
   function single(parent, tag) {
     const children = parent?.children.filter((node) => node.tag === tag);
     return children?.length === 1 ? children[0] : null;
   }
 
+  if (animated && single(root, "Info")?.attrs.Fps !== "30") {
+    return fail("INVALID_TIMING", "Expected 30 fps");
+  }
   const content = single(root, "Content");
   const sheet = single(single(content, "Spritesheets"), "Spritesheet");
   const layer = single(single(content, "Layers"), "Layer");
   if (sheet?.attrs.Path !== path.posix.basename(asset.atlas) || sheet.attrs.Id !== "0" ||
       layer?.attrs.Id !== "0" || layer.attrs.SpritesheetId !== "0") {
-    return fail("EFFECT_ANM2_INVALID_SHEET", "Expected one layer referencing the adjacent atlas");
+    return fail("INVALID_SHEET", "Expected one layer referencing the adjacent atlas");
   }
 
   const animations = single(root, "Animations");
   const names = Object.keys(clips);
-  if (animations?.attrs.DefaultAnimation !== names[0] || animations.children.length !== names.length) {
-    return fail("EFFECT_ANM2_INVALID_ANIMATIONS", `Expected ${names.join(", ")} with default ${names[0]}`);
+  if (animations?.attrs.DefaultAnimation !== defaultName || animations.children.length !== names.length) {
+    return fail("INVALID_ANIMATIONS", `Expected ${names.join(", ")} with default ${defaultName}`);
   }
   for (const [name, indices] of Object.entries(clips)) {
     const clip = animations.children.find((node) => node.tag === "Animation" && node.attrs.Name === name);
     const track = single(single(clip, "LayerAnimations"), "LayerAnimation");
     if (track?.attrs.LayerId !== "0" || track.children.length !== indices.length) {
-      return fail("EFFECT_ANM2_INVALID_ANIMATIONS", `Expected ${name} with ${indices.length} layer frame(s)`);
+      return fail("INVALID_ANIMATIONS", `Expected ${name} with ${indices.length} layer frame(s)`);
+    }
+    const delay = name === "Play" ? 1 : 2;
+    if (animated) {
+      const duration = String(indices.length * delay);
+      const rootTrack = single(clip, "RootAnimation");
+      if (clip.attrs.FrameNum !== duration || clip.attrs.Loop !== String(name !== "Play") ||
+          rootTrack?.children.length !== 1 || single(rootTrack, "Frame")?.attrs.Delay !== duration) {
+        return fail("INVALID_TIMING", `${name} requires ${duration} ticks and Loop="${name !== "Play"}"`);
+      }
     }
     for (const [index, frame] of track.children.entries()) {
       const { XCrop, YCrop, Width, Height } = frame.attrs;
-      if (frame.tag !== "Frame" || XCrop !== String(indices[index] * 32) || YCrop !== "0" ||
+      if (animated && frame.attrs.Delay !== String(delay)) {
+        return fail("INVALID_TIMING", `${name} frame ${index} requires Delay="${delay}"`);
+      }
+      const cell = indices[index];
+      const x = tear ? cell % 8 : cell;
+      const y = tear ? Math.floor(cell / 8) : 0;
+      if (frame.tag !== "Frame" || XCrop !== String(x * 32) || YCrop !== String(y * 32) ||
           Width !== "32" || Height !== "32") {
-        return fail("EFFECT_ANM2_INVALID_CROP", `${name} frame ${index} must crop atlas cell ${indices[index]}`);
+        return fail("INVALID_CROP", `${name} frame ${index} must crop atlas cell ${indices[index]}`);
       }
     }
   }
@@ -943,16 +979,20 @@ async function validateEffectImages(dir, spec) {
   const errors = [];
   for (const asset of spec?.effectAssets ?? []) {
     const clips = EFFECT_CLIPS[asset.id];
+    const animatedClips = ANIMATED_EFFECT_CLIPS[asset.id];
+    const animatedWidth = Object.values(animatedClips).flat().length * 32;
     const atlas = await inspectPngDimensions(path.join(dir, asset.atlas), {
       expectedWidth: Object.values(clips).flat().length * 32,
       expectedHeight: 32,
+      alternative: [animatedWidth, 32],
       label: asset.atlas,
       codePrefix: "EFFECT_ATLAS",
     });
     errors.push(...atlas.errors);
     try {
       const source = await readFile(path.join(dir, asset.anm2), "utf8");
-      errors.push(...validateEffectAnm2Xml(source, asset, clips));
+      const animated = atlas.metadata?.width === animatedWidth;
+      errors.push(...validateAtlasAnm2(source, asset, animated ? animatedClips : clips, animated));
     } catch (error) {
       errors.push({
         check: "images",
@@ -964,7 +1004,7 @@ async function validateEffectImages(dir, spec) {
   return errors;
 }
 
-async function inspectPngDimensions(filePath, { expectedWidth, expectedHeight, label, codePrefix }) {
+async function inspectPngDimensions(filePath, { expectedWidth, expectedHeight, alternative, label, codePrefix }) {
   const errors = [];
   if (!(await fileExists(filePath))) {
     errors.push({
@@ -997,11 +1037,13 @@ async function inspectPngDimensions(filePath, { expectedWidth, expectedHeight, l
     });
   }
 
-  if (metadata.width !== expectedWidth || metadata.height !== expectedHeight) {
+  const sizes = [[expectedWidth, expectedHeight]];
+  if (alternative) sizes.push(alternative);
+  if (!sizes.some(([w, h]) => metadata.width === w && metadata.height === h)) {
     errors.push({
       check: "images",
       code: `${codePrefix}_INVALID_DIMENSIONS`,
-      message: `${label} must be ${expectedWidth}x${expectedHeight}, got ${metadata.width ?? "?"}x${metadata.height ?? "?"}`,
+      message: `${label} must be ${sizes.map(size => size.join("x")).join(" or ")}, got ${metadata.width ?? "?"}x${metadata.height ?? "?"}`,
     });
   }
 
@@ -1072,6 +1114,7 @@ export async function validatePackageImages(packageDir, spec = null) {
         const tearCheck = await inspectPngDimensions(atlasFullPath, {
           expectedWidth: EXPECTED_TEAR_ATLAS_WIDTH,
           expectedHeight: EXPECTED_TEAR_ATLAS_HEIGHT,
+          alternative: [256, 416],
           label: atlasRel,
           codePrefix: "TEAR_ATLAS",
         });
@@ -1097,7 +1140,11 @@ export async function validatePackageImages(packageDir, spec = null) {
       } else {
         try {
           const anm2Source = await readFile(anm2FullPath, "utf8");
-          errors.push(...validateTearAnm2Xml(anm2Source, anm2Rel));
+          if (tearAtlasMetadata?.height === 416 && atlasRel) {
+            errors.push(...validateAtlasAnm2(anm2Source, { id: "tear", atlas: atlasRel, anm2: anm2Rel }, animatedTearClips, true));
+          } else {
+            errors.push(...validateTearAnm2Xml(anm2Source, anm2Rel));
+          }
         } catch (error) {
           errors.push({
             check: "images",

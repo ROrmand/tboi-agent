@@ -469,11 +469,14 @@ function buildBoundedModelInput(normalizedInput, maxInputChars, preserveNotes) {
   return { notes, refinement, ...input };
 }
 
+const tearPlayback = 'In MC_POST_FIRE_TEAR load the owned tear sprite once and call sprite:Play("RegularTear6", true) once. Let it loop until despawn. Never restart it in updates or stack extra visuals.';
+
 function buildModelDraftPrompt(boundedInput, maxInputChars = DEFAULT_MAX_INPUT_CHARS, localXml) {
   const text = [
     `Author a Binding of Isaac: Repentance+ custom item package as strict JSON with keys: ${localXml ? "spec, lua" : "spec, xml, lua"}.`,
     `Trusted workbench controls (MUST be honored verbatim): quality=${boundedInput.quality}, itemType="${boundedInput.itemType}", hasCustomTears=${boundedInput.hasCustomTears}.`,
     "Rules: Lua 5.3/5.4 compatible, zero forbidden APIs (no os.execute, io.open, io.popen, dofile, loadfile, package.loadlib, ffi, debug.sethook).",
+    ...(boundedInput.hasCustomTears ? [tearPlayback] : []),
     "Spec name and description must each be <= 64 UTF-8 bytes.",
     `Input: ${JSON.stringify(boundedInput)}`,
   ].join("\n");
@@ -490,6 +493,7 @@ function buildModelRepairPrompt(
   const text = [
     `Repair attempt ${attempt}. Return strict JSON with keys: ${localXml ? "spec, lua" : "spec, xml, lua"}.`,
     `Trusted workbench controls: quality=${boundedInput.quality}, itemType="${boundedInput.itemType}", hasCustomTears=${boundedInput.hasCustomTears}.`,
+    ...(boundedInput.hasCustomTears ? [tearPlayback] : []),
     "Validation errors:",
     String(truncatedErrors || ""),
     ...(includeRepairInput ? [`Original input: ${JSON.stringify(boundedInput)}`] : []),

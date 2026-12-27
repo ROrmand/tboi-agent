@@ -154,7 +154,7 @@ export async function buildChatPackage({
         `Fill this module skeleton. All handlers must be siblings directly inside register. Never nest AddCallback inside a callback or if: local Item = { id = "${itemId}" }\nfunction Item.register(mod, collectibleId)\n${handlers || "  -- register callbacks here"}\nend\nreturn Item`,
         "In spec return only tags, callbacksNeeded (bare MC_ names), requiredApis (canonical names used in Lua) as nonempty string arrays and testScenario with setup, action, expected strings, plus cacheFlags if needed. Do not copy engine notes into spec.",
         "Use spec.cacheFlags for passive cache changes (damage for CACHE_DAMAGE, flying for CACHE_FLYING), otherwise []. Follow composition.callbacks and apis exactly. Use every declared API and sprite. Only affect owned entities.",
-        hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR and call sprite:Play("RegularTear6", true) on that same sprite.` : "",
+        hasCustomTears ? `Load gfx/tears/custom/${itemId}/tear.anm2 in MC_POST_FIRE_TEAR and call sprite:Play("RegularTear6", true) once on that same sprite. Let it loop until despawn without restarting or stacking visuals.` : "",
         custom ? engineNotes : "",
         intent.composition?.callbacks.includes("MC_EVALUATE_CACHE")
           ? "Never call EvaluateItems from MC_EVALUATE_CACHE. Example damage handler body: if cacheFlag == CacheFlag.CACHE_DAMAGE and player:HasCollectible(collectibleId) then player.Damage = player.Damage + 1 end. Adapt to requested stat and amount." : "",

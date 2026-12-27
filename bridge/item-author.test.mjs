@@ -182,6 +182,8 @@ test("offline template authoring produces valid passive, active, and custom-tear
   assert.ok(tearRes.art.tear);
   assert.equal(tearRes.art.tear.width, 256);
   assert.equal(tearRes.art.tear.height, 416);
+  assert.equal(tearRes.lua.match(/sprite:Load\(/g)?.length, 1);
+  assert.equal(tearRes.lua.match(/sprite:Play\("RegularTear6", true\)/g)?.length, 1);
   assert.match(tearRes.lua, /ModCallbacks\.MC_POST_FIRE_TEAR/);
 });
 

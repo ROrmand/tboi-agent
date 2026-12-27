@@ -370,15 +370,16 @@ test("formatTruncatedErrors enforces maxIssues and maxChars deterministically wi
   assert.equal(formatTruncatedErrors({ valid: true, errors: [] }), "No validation errors.");
 });
 
-function makeValidEffectAnm2(atlasName, clips) {
+function makeValidEffectAnm2(atlasName, clips, { columns = Infinity, delay = 1, loop = true, defaultName } = {}) {
   const names = Object.keys(clips);
   const animations = names.map((name) => {
+    const duration = clips[name].length * delay;
     const frames = clips[name]
-      .map((cell) => `          <Frame XPosition="0" YPosition="0" XPivot="16" YPivot="16" XCrop="${cell * 32}" YCrop="0" Width="32" Height="32" XScale="100" YScale="100" Delay="1" />`)
+      .map((cell) => `          <Frame XPosition="0" YPosition="0" XPivot="16" YPivot="16" XCrop="${cell % columns * 32}" YCrop="${Math.floor(cell / columns) * 32}" Width="32" Height="32" XScale="100" YScale="100" Delay="${delay}" />`)
       .join("\n");
     return (
-      `    <Animation Name="${name}" FrameNum="${clips[name].length}" Loop="true">\n` +
-      `      <RootAnimation><Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${clips[name].length}" /></RootAnimation>\n` +
+      `    <Animation Name="${name}" FrameNum="${duration}" Loop="${loop}">\n` +
+      `      <RootAnimation><Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${duration}" /></RootAnimation>\n` +
       `      <LayerAnimations>\n` +
       `        <LayerAnimation LayerId="0" Visible="true">\n` +
       `${frames}\n` +
@@ -398,7 +399,7 @@ function makeValidEffectAnm2(atlasName, clips) {
     `    <Nulls />\n` +
     `    <Events />\n` +
     `  </Content>\n` +
-    `  <Animations DefaultAnimation="${names[0]}">\n` +
+    `  <Animations DefaultAnimation="${defaultName ?? names[0]}">\n` +
     `${animations}\n` +
     `  </Animations>\n` +
     `</AnimatedActor>\n`
@@ -522,4 +523,52 @@ test("validateItemPackage validates effectAssets classes, clips, bounds, and tea
   const badClipReport = await validateItemPackage(badClipDir);
   assert.equal(badClipReport.valid, false);
   assert.ok(badClipReport.errors.some((e) => e.code === "EFFECT_ANM2_INVALID_ANIMATIONS"));
+});
+
+test("animated packages validate every row, state, delay and loop against the atlas", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "animated-package-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cells = (n, offset = 0) => Array.from({ length: n }, (_, i) => i + offset);
+  const tears = Object.fromEntries(cells(13).map(row => [`RegularTear${row + 1}`, cells(8, row * 8)]));
+  const extraFiles = {
+    "tear.png": await makePngBuffer(256, 416),
+    "tear.anm2": makeValidEffectAnm2("tear.png", tears, { columns: 8, delay: 2, defaultName: "RegularTear6" }),
+    "effects/projectile.png": await makePngBuffer(256, 32),
+    "effects/projectile.anm2": makeValidEffectAnm2("projectile.png", { Idle: cells(8) }, { delay: 2 }),
+    "effects/placed_object.png": await makePngBuffer(768, 32),
+    "effects/placed_object.anm2": makeValidEffectAnm2("placed_object.png", { Idle: cells(12), Arm: cells(12, 12) }, { delay: 2 }),
+    "effects/effect.png": await makePngBuffer(384, 32),
+    "effects/effect.anm2": makeValidEffectAnm2("effect.png", { Play: cells(12) }, { loop: false }),
+  };
+  const spec = makeValidSpec({
+    hasCustomTears: true,
+    callbacksNeeded: ["MC_EVALUATE_CACHE", "MC_POST_FIRE_TEAR"],
+    tearAssets: { atlas: "tear.png", anm2: "tear.anm2" },
+    effectAssets: ["projectile", "placed_object", "effect"].map(id => ({
+      id, atlas: `effects/${id}.png`, anm2: `effects/${id}.anm2`,
+    })),
+  });
+  await writeItemPackage(dir, {
+    spec, extraFiles, iconBuffer: await makePngBuffer(32, 32),
+    xml: '<passive id="solar_ring" name="Solar Ring" description="Radiates warm light" quality="3" gfx="custom/solar_ring.png" />',
+    lua: 'return { id = "solar_ring", register = function() end }',
+  });
+  assert.deepEqual((await validateItemPackage(dir)).errors, []);
+  for (const [file, before, after, code] of [
+    ["tear.anm2", 'YCrop="384"', 'YCrop="0"', "TEAR_ANM2_INVALID_CROP"],
+    ["tear.anm2", 'Delay="2"', 'Delay="1"', "TEAR_ANM2_INVALID_TIMING"],
+    ["tear.anm2", 'Fps="30"', 'Fps="60"', "TEAR_ANM2_INVALID_TIMING"],
+    ["effects/projectile.anm2", 'FrameNum="16"', 'FrameNum="8"', "EFFECT_ANM2_INVALID_TIMING"],
+    ["effects/placed_object.anm2", 'XCrop="384"', 'XCrop="0"', "EFFECT_ANM2_INVALID_CROP"],
+    ["effects/placed_object.anm2", 'Delay="24"', 'Delay="12"', "EFFECT_ANM2_INVALID_TIMING"],
+    ["effects/effect.anm2", 'Loop="false"', 'Loop="true"', "EFFECT_ANM2_INVALID_TIMING"],
+  ]) {
+    await writeFile(path.join(dir, file), extraFiles[file].replace(before, after));
+    assert.deepEqual((await validatePackageImages(dir, spec)).errors.map(e => e.code), [code], before);
+    await writeFile(path.join(dir, file), extraFiles[file]);
+  }
+  await writeFile(path.join(dir, "tear.png"), await makePngBuffer(256, 64));
+  assert.equal((await validatePackageImages(dir, spec)).errors[0].code, "TEAR_ANM2_INVALID_CROP");
+  await writeFile(path.join(dir, "tear.anm2"), makeValidTearAnm2());
+  assert.deepEqual((await validatePackageImages(dir, spec)).errors, []);
 });

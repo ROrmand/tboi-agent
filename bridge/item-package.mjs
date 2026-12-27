@@ -295,6 +295,14 @@ export const EFFECT_CLIPS = Object.freeze({
   effect: { Play: [0, 1, 2, 3] },
 });
 
+// V2 uses the same paths and declarations. The atlas dimensions identify the layout.
+const cells = (count, start = 0) => Array.from({ length: count }, (_, i) => start + i);
+export const ANIMATED_EFFECT_CLIPS = Object.freeze({
+  projectile: { Idle: cells(8) },
+  placed_object: { Idle: cells(12), Arm: cells(12, 12) },
+  effect: { Play: cells(12) },
+});
+
 export function getDeclaredEffectAssetPaths(spec) {
   if (spec?.effectAssets === undefined) return [];
   if (!Array.isArray(spec.effectAssets)) {

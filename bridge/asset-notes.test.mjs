@@ -48,3 +48,40 @@ test("Lua can load each installed ANM2 and play its named clips", async (t) => {
     "gfx/effects/custom/test_item/effect.anm2 Play",
   ].join(" "));
 });
+
+test("a burst plays once, ignores duplicate updates and releases its visual on completion", async (t) => {
+  const lua = await new LuaFactory().createEngine();
+  t.after(() => lua.global.close());
+  const notes = buildAssetNotes("test_item", [{ id: "effect" }]);
+  assert.match(notes, /Never restart clips/);
+  assert.match(notes, /stack duplicate visuals/);
+  assert.match(notes, /12 ticks at 30 fps/);
+  const spawn = notes.split("\n").filter(line => line.startsWith("sprite:")).join("\n");
+  await lua.doString(`
+    local sprite, owned, plays = { age = 0 }, nil, 0
+    function sprite:Load(path) assert(path == "gfx/effects/custom/test_item/effect.anm2") end
+    function sprite:Play(name)
+      assert(name == "Play")
+      plays = plays + 1
+      self.age = 0
+    end
+    function sprite:IsFinished(name) return name == "Play" and self.age >= 12 end
+    local function beginBurst()
+      if owned then return end
+      owned = sprite
+      ${spawn}
+    end
+    local function update()
+      if owned and owned:IsFinished("Play") then owned = nil end
+    end
+    beginBurst()
+    for tick = 1, 12 do
+      beginBurst()
+      sprite.age = sprite.age + 1
+      update()
+      assert((owned ~= nil) == (tick < 12))
+    end
+    update()
+    assert(plays == 1 and owned == nil)
+  `);
+});
