@@ -11,6 +11,7 @@ import {
   generatePlaceholderIconBuffer,
   generateWorkbenchArt,
   loadRegularTearTemplate,
+  packAnimatedTearAtlas,
   packRegularTearAtlas,
   removeKeyableBackground,
   validateRegularTearTemplate,
@@ -269,7 +270,45 @@ test("packRegularTearAtlas is byte-deterministic and keeps every cell strictly i
   }
 });
 
-test("generated icon (32x32) + packed regular-tear atlas (256x64) + tear.anm2 pass validateItemPackage", async (t) => {
+test("animated tears keep motion aligned across all 13 rows and eight ANM2 crops", async () => {
+  const frames = await Promise.all(Array.from({ length: 8 }, (_, col) => {
+    const data = Buffer.alloc(24 * 24 * 4);
+    for (let y = 4; y < 20; y++) {
+      for (let x = 1 + col; x < 17 + col; x++) {
+        data.writeUInt32BE(((col + 1) << 24) + 255, (y * 24 + x) * 4);
+      }
+    }
+    return sharp(data, { raw: { width: 24, height: 24, channels: 4 } }).png().toBuffer();
+  }));
+  const packed = await packAnimatedTearAtlas(frames);
+  assert.equal(packed.templateId, "regular_tear_v2");
+  const { data, info } = await sharp(packed.atlasBuffer).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [256, 416]);
+  const animations = packed.anm2Xml.match(/<Animation Name=.*?<\/Animation>/gs);
+  assert.equal(animations.length, 13);
+  const original = await loadRegularTearTemplate();
+  for (const [row, xml] of animations.entries()) {
+    const { name, fitWidth, fitHeight } = original.variants[row];
+    assert.ok(xml.includes(`Name="${name}" FrameNum="16" Loop="true"`));
+    const crops = xml.match(/<Frame [^>]*XCrop=[^>]*>/g);
+    assert.equal(crops.length, 8);
+    const cells = packed.variants.slice(row * 8, row * 8 + 8);
+    assert.ok(cells[0].measuredBounds.left < cells[7].measuredBounds.left);
+    for (const [col, frame] of crops.entries()) {
+      assert.ok(frame.includes(`XCrop="${col * 32}" YCrop="${row * 32}"`));
+      assert.ok(frame.includes('Delay="2"'));
+      const { left, top, width, height } = cells[col].measuredBounds;
+      assert.ok(width <= fitWidth && height <= fitHeight);
+      assert.equal(data[((32 * row + top) * 256 + 32 * col + left) * 4], col + 1);
+    }
+  }
+
+  await assert.rejects(packAnimatedTearAtlas(frames.slice(1)), { code: "INVALID_TEAR_FRAMES" });
+  const smaller = await sharp(frames[0]).resize(12).png().toBuffer();
+  await assert.rejects(packAnimatedTearAtlas(frames.with(1, smaller)), { code: "INVALID_TEAR_FRAMES" });
+});
+
+test("generated icon (32x32) + packed regular-tear atlas (256x416) + tear.anm2 pass validateItemPackage", async (t) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "tboi-art-pkg-"));
   t.after(() => rm(tmpDir, { recursive: true, force: true }));
 
@@ -289,7 +328,7 @@ test("generated icon (32x32) + packed regular-tear atlas (256x64) + tear.anm2 pa
   assert.equal(art.icon.height, 32);
   assert.ok(art.tear);
   assert.equal(art.tear.width, 256);
-  assert.equal(art.tear.height, 64);
+  assert.equal(art.tear.height, 416);
 
   const spec = {
     schemaVersion: 1,
@@ -420,7 +459,7 @@ test("nebius backend works via injected fetch without ComfyUI and errors cleanly
   assert.equal(result.icon.width, 32);
   assert.equal(result.icon.height, 32);
   assert.equal(result.tear.width, 256);
-  assert.equal(result.tear.height, 64);
+  assert.equal(result.tear.height, 416);
 
   // Returned result must never contain the token.
   const serializedResult = JSON.stringify({
@@ -508,7 +547,7 @@ test("comfyui backend works via injected client and supports clean error or opti
   assert.match(prompts[1].negative, /spritesheet/i);
   assert.equal(result.icon.width, 32);
   assert.equal(result.tear.width, 256);
-  assert.equal(result.tear.height, 64);
+  assert.equal(result.tear.height, 416);
 
   // Absent ComfyUI reports clean error by default.
   const failingClient = {
@@ -553,5 +592,5 @@ test("comfyui backend works via injected client and supports clean error or opti
   assert.match(fallback.fallbackReason, /ComfyUI is not running/i);
   assert.equal(fallback.icon.width, 32);
   assert.equal(fallback.tear.width, 256);
-  assert.equal(fallback.tear.height, 64);
+  assert.equal(fallback.tear.height, 416);
 });

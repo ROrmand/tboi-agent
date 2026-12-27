@@ -152,7 +152,7 @@ test("offline template authoring produces valid passive, active, and custom-tear
   assert.match(activeRes.xml, /^<active\b[^>]*maxcharges="6"/);
   assert.match(activeRes.lua, /ModCallbacks\.MC_USE_ITEM/);
 
-  // 3. Passive item with hasCustomTears=true (generates 256x64 atlas + RegularTear1..13 ANM2)
+  // 3. Passive item with hasCustomTears=true (generates 256x416 atlas + RegularTear1..13 ANM2)
   const tearRes = await authorItemPackage({
     draftId: "draft-template-tears",
     revisionId: "rev-0001",
@@ -181,7 +181,7 @@ test("offline template authoring produces valid passive, active, and custom-tear
   assert.ok(Buffer.byteLength(tearRes.spec.description, "utf8") <= 64);
   assert.ok(tearRes.art.tear);
   assert.equal(tearRes.art.tear.width, 256);
-  assert.equal(tearRes.art.tear.height, 64);
+  assert.equal(tearRes.art.tear.height, 416);
   assert.match(tearRes.lua, /ModCallbacks\.MC_POST_FIRE_TEAR/);
 });
 

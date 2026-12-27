@@ -13,6 +13,12 @@ export const TEAR_TEMPLATE_PATH = path.join(
   "tear-template.json",
 );
 
+export const ANIMATED_TEAR_TEMPLATE_PATH = path.join(
+  REPO_ROOT,
+  "content-contract",
+  "regular_tear_v2.json",
+);
+
 export const SUPPORTED_ART_BACKENDS = Object.freeze([
   "placeholder",
   "comfyui",
@@ -99,16 +105,18 @@ export function validateRegularTearTemplate(template) {
     );
   }
 
+  const animated = template.templateId === "regular_tear_v2";
   const requiredScalars = [
-    ["schemaVersion", 1],
-    ["templateId", "regular_tear_v1"],
+    ["schemaVersion", animated ? 2 : 1],
+    ["templateId", animated ? "regular_tear_v2" : "regular_tear_v1"],
     ["sourceAnm2", "002.000_tear.anm2"],
     ["sourceAtlas", "bulletatlas.png"],
     ["atlasWidth", 256],
-    ["atlasHeight", 64],
+    ["atlasHeight", animated ? 416 : 64],
     ["cellWidth", 32],
     ["cellHeight", 32],
-    ["frameDuration", 15],
+    ["frameDuration", animated ? 2 : 15],
+    ...(animated ? [["framesPerVariant", 8], ["columns", 8], ["rows", 13]] : []),
     ["defaultAnimation", "RegularTear6"],
   ];
 
@@ -135,8 +143,9 @@ export function validateRegularTearTemplate(template) {
   for (let i = 0; i < template.variants.length; i++) {
     const v = template.variants[i];
     const expectedName = `RegularTear${i + 1}`;
-    const expectedRow = Math.floor(i / colsPerRow);
-    const expectedCol = i % colsPerRow;
+    const expectedIndex = animated ? i * colsPerRow : i;
+    const expectedRow = Math.floor(expectedIndex / colsPerRow);
+    const expectedCol = expectedIndex % colsPerRow;
     const expectedXCrop = expectedCol * template.cellWidth;
     const expectedYCrop = expectedRow * template.cellHeight;
 
@@ -152,11 +161,15 @@ export function validateRegularTearTemplate(template) {
         `Variant[${i}] name must be ${expectedName}, got ${JSON.stringify(v.name)}.`,
       );
     }
-    if (v.cellIndex !== i) {
+    if (v.cellIndex !== expectedIndex) {
       throw new WorkbenchArtError(
         "INVALID_TEAR_TEMPLATE",
-        `${expectedName} cellIndex must be ${i}, got ${JSON.stringify(v.cellIndex)}.`,
+        `${expectedName} cellIndex must be ${expectedIndex}, got ${JSON.stringify(v.cellIndex)}.`,
       );
+    }
+    if (animated && (v.row !== expectedRow || v.col !== expectedCol ||
+        v.width !== template.cellWidth || v.height !== template.cellHeight)) {
+      throw new WorkbenchArtError("INVALID_TEAR_TEMPLATE", `${expectedName} has invalid cell geometry.`);
     }
     if (v.xCrop !== expectedXCrop || v.yCrop !== expectedYCrop) {
       throw new WorkbenchArtError(
@@ -437,6 +450,16 @@ function findOpaqueBounds(rgbaData, width, height, alphaThreshold = 1) {
   };
 }
 
+function tearCells(template, variant) {
+  if (template.templateId !== "regular_tear_v2") return [variant];
+  return Array.from({ length: template.framesPerVariant }, (_, col) => ({
+    ...variant,
+    col,
+    cellIndex: variant.cellIndex + col,
+    xCrop: variant.xCrop + col * template.cellWidth,
+  }));
+}
+
 export function buildRegularTearAnm2Xml(
   template,
   { spritesheetPath = "tear.png" } = {},
@@ -446,19 +469,22 @@ export function buildRegularTearAnm2Xml(
 
   const animations = template.variants
     .map((variant) => {
-      const rootFrame = `<Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${frameDuration}" ${ANM2_TINT_ATTRS}/>`;
-      const layerFrame =
-        `<Frame XPosition="0" YPosition="0" XPivot="${variant.pivotX}" YPivot="${variant.pivotY}" ` +
-        `XCrop="${variant.xCrop}" YCrop="${variant.yCrop}" Width="${template.cellWidth}" Height="${template.cellHeight}" ` +
-        `XScale="100" YScale="100" Delay="${frameDuration}" ${ANM2_TINT_ATTRS}/>`;
+      const cells = tearCells(template, variant);
+      const duration = cells.length * frameDuration;
+      const rootFrame = `<Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="${duration}" ${ANM2_TINT_ATTRS}/>`;
+      const layerFrames = cells.map((cell) =>
+        `\t\t\t\t\t<Frame XPosition="0" YPosition="0" XPivot="${variant.pivotX}" YPivot="${variant.pivotY}" ` +
+        `XCrop="${cell.xCrop}" YCrop="${variant.yCrop}" Width="${template.cellWidth}" Height="${template.cellHeight}" ` +
+        `XScale="100" YScale="100" Delay="${frameDuration}" ${ANM2_TINT_ATTRS}/>`,
+      );
       return [
-        `\t\t<Animation Name="${escapeXmlAttr(variant.name)}" FrameNum="${frameDuration}" Loop="true">`,
+        `\t\t<Animation Name="${escapeXmlAttr(variant.name)}" FrameNum="${duration}" Loop="true">`,
         `\t\t\t<RootAnimation>`,
         `\t\t\t\t${rootFrame}`,
         `\t\t\t</RootAnimation>`,
         `\t\t\t<LayerAnimations>`,
         `\t\t\t\t<LayerAnimation LayerId="0" Visible="true">`,
-        `\t\t\t\t\t${layerFrame}`,
+        ...layerFrames,
         `\t\t\t\t</LayerAnimation>`,
         `\t\t\t</LayerAnimations>`,
         `\t\t\t<NullAnimations/>`,
@@ -493,14 +519,9 @@ export async function packRegularTearAtlas(baseSpriteBuffer, options = {}) {
   assertImageBuffer(baseSpriteBuffer, "baseSpriteBuffer");
 
   const template = await loadRegularTearTemplate(options.templatePath);
-  const kernel = options.kernel || "nearest";
-  if (!VALID_PACK_KERNELS.has(kernel)) {
-    throw new WorkbenchArtError(
-      "INVALID_RESAMPLE_KERNEL",
-      `Unsupported resampling kernel ${JSON.stringify(kernel)}. Use "nearest" or "lanczos3".`,
-    );
+  if (template.schemaVersion !== 1) {
+    throw new WorkbenchArtError("INVALID_TEAR_TEMPLATE", "Static tear packing requires regular_tear_v1.");
   }
-
   let prepared;
   if (options.skipKeying === true) {
     const { data, info } = await sharp(baseSpriteBuffer)
@@ -523,43 +544,66 @@ export async function packRegularTearAtlas(baseSpriteBuffer, options = {}) {
     );
   }
 
-  const trimBounds = findOpaqueBounds(
-    prepared.data,
-    prepared.width,
-    prepared.height,
-    1,
-  );
-  if (!trimBounds) {
+  return packTearFrames([prepared], template, options);
+}
+
+export async function packAnimatedTearAtlas(frames, options = {}) {
+  const template = await loadRegularTearTemplate(options.templatePath ?? ANIMATED_TEAR_TEMPLATE_PATH);
+  if (template.schemaVersion !== 2) {
+    throw new WorkbenchArtError("INVALID_TEAR_TEMPLATE", "Animated tear packing requires regular_tear_v2.");
+  }
+  if (!Array.isArray(frames) || frames.length !== template.framesPerVariant) {
+    throw new WorkbenchArtError("INVALID_TEAR_FRAMES", "Expected eight aligned tear frames.");
+  }
+  const prepared = [];
+  for (const frame of frames) {
+    assertImageBuffer(frame, "tear frame");
+    const image = sharp(frame);
+    const { format, width, height, hasAlpha } = await image.metadata();
+    const first = prepared[0];
+    if (format !== "png" || !hasAlpha || (first && (width !== first.width || height !== first.height))) {
+      throw new WorkbenchArtError("INVALID_TEAR_FRAMES", "Expected equal-size PNG frames with alpha.");
+    }
+    const data = await image.toColourspace("srgb").ensureAlpha().raw().toBuffer();
+    prepared.push({ data, width, height });
+  }
+  return packTearFrames(prepared, template, options);
+}
+
+async function packTearFrames(frames, template, options) {
+  const kernel = options.kernel || "nearest";
+  if (!VALID_PACK_KERNELS.has(kernel)) {
     throw new WorkbenchArtError(
-      "EMPTY_BASE_SPRITE",
-      "Base tear sprite is empty after background removal.",
+      "INVALID_RESAMPLE_KERNEL",
+      `Unsupported resampling kernel ${JSON.stringify(kernel)}. Use "nearest" or "lanczos3".`,
     );
   }
 
-  const trimmedRaw = await sharp(prepared.data, {
-    raw: { width: prepared.width, height: prepared.height, channels: 4 },
-  })
-    .extract({
-      left: trimBounds.left,
-      top: trimBounds.top,
-      width: trimBounds.width,
-      height: trimBounds.height,
-    })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
+  // Fit the union once so translations and size changes survive resizing.
+  const bounds = frames.map(({ data, width, height }) => findOpaqueBounds(data, width, height));
+  if (bounds.includes(null)) {
+    throw new WorkbenchArtError("EMPTY_BASE_SPRITE", "Base tear sprite is empty after background removal.");
+  }
+  const left = Math.min(...bounds.map((b) => b.left));
+  const top = Math.min(...bounds.map((b) => b.top));
+  const crop = {
+    left,
+    top,
+    width: Math.max(...bounds.map((b) => b.left + b.width)) - left,
+    height: Math.max(...bounds.map((b) => b.top + b.height)) - top,
+  };
+  const trimmed = await Promise.all(frames.map(({ data, width, height }) =>
+    sharp(data, { raw: { width, height, channels: 4 } }).extract(crop).raw().toBuffer(),
+  ));
 
   const atlasWidth = template.atlasWidth;
   const atlasHeight = template.atlasHeight;
   const atlasRaw = Buffer.alloc(atlasWidth * atlasHeight * 4, 0);
   const variantMetrics = [];
 
-  for (const variant of template.variants) {
-    const resized = await sharp(trimmedRaw.data, {
-      raw: {
-        width: trimmedRaw.info.width,
-        height: trimmedRaw.info.height,
-        channels: 4,
-      },
+  for (const variant of template.variants.flatMap((v) => tearCells(template, v))) {
+    const resized = await sharp(trimmed[frames.length === 1 ? 0 : variant.col], {
+      raw: { width: crop.width, height: crop.height, channels: 4 },
     })
       .resize(variant.fitWidth, variant.fitHeight, {
         fit: "inside",
@@ -618,6 +662,9 @@ export async function packRegularTearAtlas(baseSpriteBuffer, options = {}) {
           }
         : { left: 0, top: 0, width: 0, height: 0 };
 
+    if (frames.length > 1 && !opaquePixels) {
+      throw new WorkbenchArtError("EMPTY_TEAR_FRAME", `${variant.name} frame ${variant.col} vanished during resizing.`);
+    }
     variantMetrics.push({
       name: variant.name,
       cellIndex: variant.cellIndex,
@@ -1348,12 +1395,12 @@ export async function generateWorkbenchArt({
 
   let tearResult = null;
   if (customTears && baseTearBuffer) {
-    const packed = await packRegularTearAtlas(baseTearBuffer, {
+    const { animateSprite } = await import("./animation-motion.mjs");
+    const frames = await animateSprite(baseTearBuffer, { assetClass: "tear", count: 8 });
+    const packed = await packAnimatedTearAtlas(frames, {
       templatePath: options.templatePath,
-      spritesheetPath: options.spritesheetPath || "tear.png",
-      kernel: options.kernel || "nearest",
-      keying: options.keying,
-      skipKeying: true, // baseTearBuffer is already transparent/keyed
+      spritesheetPath: options.spritesheetPath,
+      kernel: options.kernel,
     });
     tearResult = {
       baseBuffer: baseTearBuffer,
