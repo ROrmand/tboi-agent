@@ -148,7 +148,9 @@ return Item`;
     async checkComposition({ packageDir, intent }) {
       checks++;
       assert.equal(packageDir, options.packageDir);
-      assert.deepEqual(intent, options.intent);
+      const { storyboard, ...original } = intent;
+      assert.deepEqual(original, options.intent);
+      assert.equal(storyboard[0].motion, "fuse");
       const packed = await readItemPackage(packageDir);
       assert.equal(packed.spec.effectAssets[0].atlas, "effects/placed_object.png");
       if (!packed.lua.includes('sprite:Play("Idle"')) throw new Error("Play Idle on placement");

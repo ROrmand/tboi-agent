@@ -710,6 +710,11 @@ const intentFormat = {
       hasCustomTears: { type: "boolean" },
       charges: { type: "integer", minimum: 0, maximum: 12 },
       artNeeds: textList, artDirection: textField,
+      storyboard: { type: "array", items: strictObject({
+        asset: { type: "string", enum: ["tear", "projectile", "effect", "placed_object"] },
+        motion: { type: "string", enum: ["default", "fuse", "blast", "splash", "puddle"] },
+        event: textField, description: textField, end: textField,
+      }) },
     }),
   },
 };

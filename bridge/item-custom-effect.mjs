@@ -213,6 +213,12 @@ function checkAssets(spec, intent, reachable) {
     }
   }
   for (const id of assets) check(played.has(id), "load and play " + id + " on the same sprite");
+  if (intent.storyboard?.some(stage => stage.motion === "puddle")) {
+    check([...reachable].some(fn => fn.art.some(call => call.word === "Play" && call.value === "Arm")),
+      "play Arm once during the last 24 ticks of the pool");
+    check([...reachable].some(fn => fn.used.has("EntityEffect:SetTimeout") || fn.used.has("Entity:Remove")),
+      "expire the pool with its gameplay effect");
+  }
 }
 
 export function assertCustomEffect({ source, spec, intent, surface }) {

@@ -28,7 +28,7 @@ async function placeholderFrame({ prompt, seed }) {
 }
 
 export async function generateAssetFrames({
-  assetClass, count, prompt, seed, backend = "placeholder", onProgress, options = {}, template,
+  assetClass, count, prompt, seed, backend = "placeholder", onProgress, options = {}, template, motion,
 }) {
   if (typeof assetClass !== "string" || !Object.hasOwn(POSES, assetClass)) {
     throw new WorkbenchArtError("INVALID_ASSET_FRAMES", "Invalid asset class or frame count.");
@@ -50,7 +50,8 @@ export async function generateAssetFrames({
   const label = assetClass.replace("_", " ");
   const animated = template.templateId.endsWith("_v2");
   const frames = [];
-  const poses = animated ? POSES[assetClass].slice(0, 1) : POSES[assetClass];
+  const poses = animated && motion && motion !== "default" ? [motion]
+    : animated ? POSES[assetClass].slice(0, 1) : POSES[assetClass];
   for (const pose of poses) {
     onProgress?.(`Generating ${label} frame ${frames.length + 1} of ${count}`);
     const frame = await generate({
@@ -73,7 +74,8 @@ export async function generateAssetFrames({
     (await import(new URL("./animation-motion.mjs", import.meta.url))).animateSprite;
   const sequence = [];
   for (const { name: clip, frames: timeline } of template.animations) {
-    const images = await animateSprite(basePng, { assetClass, count: timeline.length, clip });
+    const images = await animateSprite(basePng, { assetClass, count: timeline.length, clip,
+      ...(motion && { motion, color: prompt.match(/#[0-9a-f]{6}\b/i)?.[0] }) });
     if (!Array.isArray(images) || images.length !== timeline.length ||
         images.findIndex(image => !Buffer.isBuffer(image) || !image.length) !== -1) {
       throw new WorkbenchArtError("INVALID_ASSET_FRAMES", `Invalid ${clip} animation frames.`);

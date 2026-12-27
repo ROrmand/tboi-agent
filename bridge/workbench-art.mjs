@@ -1320,11 +1320,13 @@ export async function generateWorkbenchArt({
     itemType: safeItemType,
     quality: safeQuality,
   });
-  const tearPrompt = buildBaseTearPrompt({
-    name,
-    prompt,
-    quality: safeQuality,
-  });
+  const tearPrompt = options.tearPrompt
+    ? `One isolated centered ${options.tearPrompt}. Solid white background, no shadows or text.`
+    : buildBaseTearPrompt({
+      name,
+      prompt,
+      quality: safeQuality,
+    });
 
   let backendUsed = backendRequested;
   let fallbackReason = null;
@@ -1405,7 +1407,8 @@ export async function generateWorkbenchArt({
   let tearResult = null;
   if (customTears && baseTearBuffer) {
     const { animateSprite } = await import("./animation-motion.mjs");
-    let frames = await animateSprite(baseTearBuffer, { assetClass: "tear", count: 8 });
+    let frames = await animateSprite(baseTearBuffer, { assetClass: "tear", count: 8,
+      motion: options.tearMotion, color: tearPrompt.match(/#[0-9a-f]{6}\b/i)?.[0] });
     if (refine) {
       onProgress?.("Refining tear frames");
       try {

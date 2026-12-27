@@ -5,7 +5,7 @@ const size = 128;
 
 // Sample the original on every tick. Padding leaves room for the burst and
 // squash/stretch, and a fixed canvas keeps the pivot stationary across frames.
-export async function animateSprite(basePng, { assetClass, count, clip, motion }) {
+export async function animateSprite(basePng, { assetClass, count, clip, motion, color }) {
   if (!["tear", "projectile", "placed_object", "effect"].includes(assetClass)
       || !Number.isInteger(count) || count < 2 || count > 24) {
     throw new Error("Unsupported animation class or frame count.");
@@ -19,11 +19,11 @@ export async function animateSprite(basePng, { assetClass, count, clip, motion }
   if (info.channels !== 4 || !data.some((v, i) => i % 4 === 3 && v)) {
     throw new Error("Animation source has no visible pixels.");
   }
-  if (motion !== undefined) {
+  if (motion !== undefined && motion !== "default") {
     if (!["fuse", "blast", "puddle", "splash"].includes(motion)) {
       throw new Error("Unsupported animation motion.");
     }
-    return drawMotion(data, count, clip, motion);
+    return drawMotion(data, count, clip, motion, color);
   }
   const burst = assetClass === "effect";
   const placed = assetClass === "placed_object";
@@ -68,20 +68,20 @@ export async function animateSprite(basePng, { assetClass, count, clip, motion }
 }
 
 // Take a midtone from visible pixels so outlines and glints don't dominate.
-function motionPalette(data) {
+function motionPalette(data, color) {
   const colors = [];
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3]) colors.push([data[i], data[i + 1], data[i + 2]]);
   }
   const brightness = ([r, g, b]) => r + g + b;
   colors.sort((a, b) => brightness(a) - brightness(b));
-  const body = colors[Math.floor(colors.length * 0.6)];
+  const body = /^#[0-9a-f]{6}$/i.test(color) ? [...Buffer.from(color.slice(1), "hex")] : colors[Math.floor(colors.length * 0.6)];
   const tint = (target, amount) => body.map(c => Math.round(c + (target - c) * amount));
   return { ink: tint(0, 0.82), shadow: tint(0, 0.46), body, light: tint(255, 0.62), hot: tint(255, 0.94) };
 }
 
-async function drawMotion(data, count, clip, motion) {
-  const { ink, shadow, body, light, hot } = motionPalette(data);
+async function drawMotion(data, count, clip, motion, color) {
+  const { ink, shadow, body, light, hot } = motionPalette(data, color);
   const drying = motion === "puddle" && clip === "Arm";
   const looping = motion === "fuse" || (motion === "puddle" && !drying);
   const frames = [];

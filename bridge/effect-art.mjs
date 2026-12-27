@@ -147,6 +147,7 @@ export async function buildEffectArt(options = {}) {
       assetClass: id,
       template,
       count,
+      motion: asset.motion,
       prompt,
       seed,
       backend,

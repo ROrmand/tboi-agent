@@ -27,7 +27,11 @@ export function buildAssetNotes(itemId, assets = []) {
     if (typeof id !== "string" || !Object.hasOwn(playback, id)) {
       throw new TypeError("Unsupported effect asset class");
     }
-    lines.push(`sprite:Load("gfx/effects/custom/${itemId}/${id}.anm2", true)`, ...playback[id]);
+    lines.push(`sprite:Load("gfx/effects/custom/${itemId}/${id}.anm2", true)`);
+    if (id === "placed_object" && asset.motion === "puddle") {
+      lines.push('sprite:Play("Idle", true) -- On pool spawn. Expire the pool and damage together.',
+        'sprite:Play("Arm", true) -- Switch once when 24 ticks remain. Remove at expiry before this drying clip repeats.');
+    } else lines.push(...playback[id]);
   }
   return lines.join("\n");
 }

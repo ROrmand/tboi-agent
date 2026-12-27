@@ -16,6 +16,14 @@ The model should first try to deliver the complete wish using combinations of Is
 
 An unknown API name means the workbench cannot verify that operation. It does not establish that the engine lacks the capability. The model should use another supported combination before proposing a substitute. A substitute must preserve the central interaction. A flask that only grants a damage bonus does not satisfy a request to throw a flask.
 
+## Reviewing motion
+
+Open a newly generated animated item and choose **Play sequence**. The storyboard lists what starts and ends each stage. The preview shows one cycle per stage at 30 fps, then clears the image. Gameplay can keep a loop running longer. Choose **Edit in chat** to request a change before installation.
+
+For a thrown bomb, request a lit fuse during flight, a flash on impact, and a bubbling pool that dries at expiry. The generator packs the flash as a 12-tick one-shot. The pool uses `Idle` while bubbling and switches to `Arm` for its final 24 ticks. Lua must remove the pool before the drying clip repeats. The same sprite slot can serve a planted device in another item, where `Arm` still means armed.
+
+The preview history supports visual comparison. Only the current package can be installed from the library. Intermediate animation frames stay in memory during normal generation.
+
 ## Development contract
 
 Model-backed chat carries a custom intent alongside the existing package. It records the wish, the behavior to deliver, any gap and a composition of triggers, callbacks, API names, actions and asset classes. The library preserves this information for follow-ups. Legacy named records and imported drafts remain readable.

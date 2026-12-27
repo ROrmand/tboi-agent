@@ -171,7 +171,7 @@ export function createItemChat({
     const temp = await mkdtemp(path.join(rootDir, "item-chat-"));
     try {
       const packageDir = path.join(temp, "package");
-      await build({
+      const built = await build({
         packageDir, itemId, intent, message, modelClient, maxOutputTokens,
         rejected: conversation.rejected,
         onRejected({ lua, errors }) {
@@ -187,6 +187,7 @@ export function createItemChat({
         },
         artBackend,
       });
+      if (built?.storyboard?.length) intent = { ...intent, storyboard: built.storyboard };
       onProgress("Checking Lua callbacks against the requested effect");
       await checkEffect({ packageDir, intent });
       onProgress("Saving the local package");
@@ -255,7 +256,8 @@ export function createItemChat({
             delete conversation.rejected;
             delete conversation.lastError;
             const status = record.previouslyInstalled ? "The earlier version is still installed." : "This package isn’t installed yet.";
-            reply = { content: design(record) + "\n\nSaved locally. " + status +
+            const { previews } = preview(record, "artwork");
+            reply = { ...(previews && { previews }), content: design(record) + "\n\nSaved locally. " + status +
               " Would you like to install it, hear about the design, see the artwork, or view the animation frames?" };
           }
         } else if (turnKind === "install") {
