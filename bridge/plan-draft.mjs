@@ -3,6 +3,7 @@ import sample from "../content-contract/plans/casino-wheel.json" with { type: "j
 import { DEFAULT_GENERATION_TOKENS, validGenerationBudget } from "./generation-budget.mjs";
 import { DEFAULT_MAX_INPUT_CHARS, ItemAuthorError, modelContent } from "./item-author.mjs";
 import { assertItemPlan } from "./item-plan.mjs";
+import { handlerApis, validateHandlerInputs } from "./plan-handlers.mjs";
 
 const instructions = [
   "Design one Isaac item. Return just the complete plan JSON matching the schema, without a wrapper, item ID, code, files or images.",
@@ -10,6 +11,7 @@ const instructions = [
   "Apply follow-ups to the previous plan. Keep IDs, layout, visuals, timing and mechanics unless a requested change requires otherwise. Preserve every locked part exactly. New parts use source placeholder and locked false.",
   "Keep item name and description each within 64 UTF-8 bytes. Use globally unique IDs except clip IDs, which are local to a part. Avoid reserved filenames, constructor, prototype, and part IDs equal to icon or containing save.",
   "Use on_use only for active items. Bind every effect to a cue. Prefer built-in effects. stat_boost lasts for the room and heal uses half hearts. custom_lua may only describe an effect and list APIs.",
+  "For custom_lua, declare only the APIs needed, using these exact names: " + handlerApis.join(", ") + ".",
   "Use integer ticks at 30 per second. Track end is exclusive. Keyframe ticks are absolute, omitted transforms carry forward, and easing belongs on the destination. At duration only cues fire, nothing remains visible.",
   "Offsets are relative to the anchor. Attached parts inherit only parent translation. A clip binding replaces the part's previous track at its cue.",
   "Decision weights must be positive and total 100. A track target names a decision. Give its part one slot angle per outcome, clockwise from twelve. The selected angle is subtracted from the final rotation. Orbit starts at twelve and turns clockwise.",
@@ -83,5 +85,6 @@ export async function draftPlan({
   const response = await (typeof modelClient === "function" ? modelClient(request) : modelClient.complete(request));
   const plan = assertItemPlan(parsePlan(response));
   preserveEdits(plan, previous);
+  for (const effect of plan.effects) if (effect.kind === "custom_lua") validateHandlerInputs({ plan, effect });
   return assertItemPlan(plan);
 }

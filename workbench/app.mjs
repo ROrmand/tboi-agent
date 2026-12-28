@@ -464,7 +464,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     get("retry-draft").hidden = !current?.draftIntent && !current?.lastError && !(current?.failed && current.turnKind === "generate");
     get("retry-draft").disabled = busy;
     get("send").disabled = busy || !message.value.trim();
-    for (const id of ["new-item", "advanced", "example", "retry", "items"]) get(id).inert = busy;
+    for (const id of ["new-item", "advanced", "example", "retry", "items", "open-editor"]) get(id).inert = busy;
     for (const id of ["inspect", "validate", "reload", "sync"]) {
       get(id).disabled = busy || !current?.packageDir;
     }
@@ -506,6 +506,17 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     });
   }
   get("retry").addEventListener("click", load);
+  get("open-editor").addEventListener("click", () => run(async () => {
+    const { openEditor } = await import("./editor/editor.mjs");
+    const { selected, changed } = await openEditor({
+      api, maxOutputTokens, itemId: current?.intent?.editorHash ? current.itemId : null,
+    });
+    if (!changed) return;
+    records = await api.listItems();
+    if (selected) select(await api.openItem(selected));
+    else if (current?.itemId && !records.some(item => item.itemId === current.itemId)) select(null);
+    else library();
+  }));
   get("new-item").addEventListener("click", () => run(() => select(null)));
   get("example").addEventListener("click", () => {
     message.value = "Make a red potion that gives me a damage boost.";

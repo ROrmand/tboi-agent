@@ -109,17 +109,17 @@ function rouletteWheel(slots, accent, icon) {
   };
 }
 
-function flash(x, y, accent) {
+function flash(x, y, accent, slot) {
   const a = Math.max(Math.abs(x), Math.abs(y)), b = Math.min(Math.abs(x), Math.abs(y));
   const ray = Math.min(a + 4 * b, a + b + 3 * (a - b) + 11);
   const sparkle = Math.abs(a - 24) + Math.abs(b - 13);
   if (ray < 18 || sparkle < 2) return white;
-  if (ray < 24 || sparkle < 4) return cream;
+  if (ray < 24 || sparkle < 4) return slot ?? cream;
   if (ray < 29) return gold;
-  if (ray < 32) return mix(accent, [236, 79, 31], 0.6);
+  if (ray < 32) return slot ?? mix(accent, [236, 79, 31], 0.6);
 }
 
-async function placeholder(brief, seed) {
+async function placeholder(brief, seed, slot) {
   const { id, role, size: [width, height], palette, roulette } = brief;
   const tint = Buffer.from(seed, "hex");
   const base = palette[tint[0] % palette.length] ?? "#ffb839";
@@ -132,7 +132,7 @@ async function placeholder(brief, seed) {
   } else if (id === "ball" || role === "projectile") {
     paint = (x, y) => pearl(x / 4, y / 4, accent);
   } else if (role === "burst") {
-    paint = (x, y) => flash(x, y, accent);
+    paint = (x, y) => flash(x, y, accent, slot);
   } else {
     // Faceted charm for arbitrary named parts.
     paint = (x, y) => {
@@ -154,6 +154,20 @@ async function placeholder(brief, seed) {
     }
   }
   return sharp(pixels, { raw: { width, height, channels: 4 } }).png(DETERMINISTIC_PNG_OPTIONS).toBuffer();
+}
+
+// Give the casino's placeholder flash distinct clips without extra image requests.
+export async function placeholderFrames(part) {
+  const frames = {};
+  if (part.role !== "burst") return frames;
+  for (const clip of part.clips) {
+    if (!Object.hasOwn(pocket, clip.id)) continue;
+    const image = await placeholder({ ...part, palette: [] }, digest(clip.id), pocket[clip.id]);
+    for (const { ref } of clip.frames) {
+      frames[`frames/${part.id}/${clip.id}/${ref}.png`] = "data:image/png;base64," + image.toString("base64");
+    }
+  }
+  return frames;
 }
 
 async function fitPart(source, [width, height]) {

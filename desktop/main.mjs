@@ -43,6 +43,8 @@ import { buildChatPackage } from "../bridge/item-build.mjs";
 import { assertItemEffect } from "../bridge/item-effect.mjs";
 import { installChatItem, uninstallChatItem } from "../bridge/item-install.mjs";
 import { createItemChat } from "./item-chat.mjs";
+import { createItemEditor } from "./item-editor.mjs";
+import { createItemProjects } from "../bridge/item-project.mjs";
 import { createComfyLauncher } from "../bridge/comfy-launcher.mjs";
 import { collectWorkbenchStatus } from "./status.mjs";
 
@@ -209,6 +211,7 @@ function createMainWindow() {
     title: "Item Library",
     backgroundColor: "#161311",
     webPreferences: {
+      ...(isSmokeTest && { partition: "workbench-smoke" }),
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
@@ -258,10 +261,39 @@ async function runSmokeTest(win) {
         document.querySelector("#advanced").click();
         const advanced = document.querySelector("#drawer").open;
         document.querySelector("#close").click();
+        const editorDeadline = Date.now() + 8000;
+        while (document.querySelector("#open-editor").inert && Date.now() < editorDeadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        document.querySelector("#open-editor").click();
+        while (!document.querySelector("#ed-stage canvas") && Date.now() < editorDeadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        const editor = Boolean(document.querySelector("#ed-map svg") && document.querySelector("#ed-stage canvas"));
+        if (!editor) throw new Error(document.querySelector("#error").textContent || "Editor did not open.");
+        for (const view of ["art", "sketch", "settings", "design"]) {
+          document.querySelector('[data-view="' + view + '"]').click();
+          if (!document.querySelector("#ed-" + view).childElementCount) throw new Error("Empty editor " + view);
+        }
+        const select = selector => document.querySelector("#editor " + selector);
+        select(".stage-cues button:nth-child(2)").click();
+        if (select(".edit-time").textContent !== "60 / 78 ticks") throw new Error("Timeline seek failed");
+        const addEffect = Array.from(document.querySelectorAll("#ed-inspector button")).find(b => b.textContent === "+ Effect");
+        addEffect.click();
+        if (select("#ed-inspector select").value !== "effect:effect") throw new Error("Effect selection failed");
+        select("#ed-undo").click();
+        select("#ed-new").click();
+        while (document.querySelector("#editor").inert && Date.now() < editorDeadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        if (select("#ed-name").textContent !== "New item" || select("#ed-build").disabled) {
+          throw new Error(select("#ed-error").textContent || "New project failed.");
+        }
+        select("#ed-close").click();
         const buttons = Array.from(document.querySelectorAll("button"));
         return {
           library: Array.isArray(items) && document.querySelector("#count").textContent === String(items.length),
-          advanced, enabled, reference,
+          advanced, enabled, reference, editor,
           tokens: Boolean(document.querySelector("#composer #token-limit")?.checkValidity()),
           composer: Boolean(document.querySelector("textarea")),
           send: buttons.some(b => /send/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),
@@ -902,9 +934,11 @@ async function warmArtServer() {
   reportArtStatus("");
 }
 
-const itemChat = createItemChat({
-  rootDir: path.dirname(workbenchStore.baseDir),
-  library: createItemLibrary({ rootDir: path.dirname(workbenchStore.baseDir) }),
+const rootDir = path.dirname(workbenchStore.baseDir);
+const itemServices = {
+  rootDir,
+  library: createItemLibrary({ rootDir }),
+  projects: createItemProjects({ rootDir }),
   infer: inferItemIntent,
   build: buildChatPackage,
   checkEffect: assertItemEffect,
@@ -921,6 +955,18 @@ const itemChat = createItemChat({
     return { state, targetModDir: (await resolveSessionPaths()).modDir };
   },
   smoke: isSmokeTest,
+};
+const itemChat = createItemChat(itemServices);
+const editor = createItemEditor({ ...itemServices, chat: itemChat });
+
+ipcMain.handle("workbench:editor", async (event, input) => {
+  try {
+    return await editor(input, update => {
+      if (!event.sender.isDestroyed()) event.sender.send("workbench:editor-progress", update);
+    });
+  } catch (error) {
+    throw new Error(sanitizeAuthorErrorMessage(error.message).slice(0, 500));
+  }
 });
 
 ipcMain.handle("workbench:get-art-status", () => artStatus);

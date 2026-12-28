@@ -85,7 +85,8 @@
 .plan-map path { stroke: #99765e; stroke-width: 2; fill: none }
 .plan-map path[data-branch=true] { stroke: #a93f29; stroke-width: 3; stroke-dasharray: 4 2 }
 .plan-map path[data-active=true] { stroke: #9a3024; stroke-width: 4; stroke-dasharray: none }
-.plan-map [role=button] { cursor: pointer; outline: none }
+.plan-map [role=button] { cursor: grab; outline: none; touch-action: none; user-select: none }
+.plan-map [role=button]:active { cursor: grabbing }
 .plan-map rect { fill: #fff3df; stroke: #84634d; stroke-width: 1.5; filter: drop-shadow(1px 2px #60432c44) }
 .plan-map text { fill: var(--ink); font-size: 15px; font-weight: 700; text-transform: capitalize }
 .plan-map .map-detail { fill: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .4px }

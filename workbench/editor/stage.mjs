@@ -87,7 +87,8 @@ export function partThumbnail(doc, images, part) {
   const url = imageUrl(images, part.id, clip.id, clip.frames[0].ref);
   if (url) return url;
   const canvas = doc.createElement("canvas");
-  [canvas.width, canvas.height] = part.size;
+  // The map also renders drafts with out-of-range dimensions during edits.
+  [canvas.width, canvas.height] = part.size.map(value => Math.max(8, Math.min(128, value)));
   placeholder(canvas.getContext("2d"), part, clip.id);
   return canvas.toDataURL();
 }

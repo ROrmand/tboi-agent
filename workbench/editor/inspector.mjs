@@ -66,9 +66,9 @@ export function controls(root, name, plan, onChange) {
     });
     return input;
   }
-  function commit(edit) {
+  function commit(edit, rename) {
     edit();
-    onChange(structuredClone(draft));
+    onChange(structuredClone(draft), rename);
   }
   function property(parent, title, object, key, attrs) {
     return field(parent, title, object[key], value => commit(() => {
@@ -163,10 +163,12 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
         input.reportValidity();
         return;
       }
+      const move = kind !== "part" ? undefined : item === node
+        ? { from: item.id, part: value } : { from: item.id, part: node.id, clip: value };
       commit(() => {
         rename(item.id, value);
         item.id = value;
-      });
+      }, move);
       if (item === node) onSelect(kind, value);
     });
     input.addEventListener("input", () => input.setCustomValidity(""));

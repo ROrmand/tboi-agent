@@ -157,7 +157,12 @@ function checkLinks(plan, errors, warnings) {
     }
   });
 
-  plan.effects.forEach((effect, i) => register(effect.id, `effects[${i}]`));
+  plan.effects.forEach((effect, i) => {
+    register(effect.id, `effects[${i}]`);
+    if (effect.kind === "custom_lua" && effect.id === "icon") {
+      fail(`effects[${i}].id`, "The icon ID is reserved for the item artwork.", effect.id);
+    }
+  });
   plan.sequences.forEach((sequence, i) => {
     const path = `sequences[${i}]`;
     const { id, duration } = sequence;

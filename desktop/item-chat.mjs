@@ -6,7 +6,7 @@ import path from "node:path";
 import { createConversationStore, isAssetPreviewUrl } from "../bridge/item-conversations.mjs";
 import { classifyTurn, resumesDraft, recentMemory, answerQuestion } from "../bridge/item-dialogue.mjs";
 import { sanitizeAuthorErrorMessage, slugifyItemId } from "../bridge/item-author.mjs";
-import { ITEM_ID_PATTERN } from "../bridge/item-package.mjs";
+import { computePackageManifest, ITEM_ID_PATTERN } from "../bridge/item-package.mjs";
 import { validateItemPackage } from "../bridge/item-validate.mjs";
 import { prepareReferences } from "../bridge/item-references.mjs";
 
@@ -71,7 +71,7 @@ function failure(error) {
 
 export function createItemChat({
   library, infer, build, checkEffect, install, uninstall, modelClient,
-  getBackend, ensureArt, getSession, smoke = false, rootDir = os.tmpdir(),
+  getBackend, ensureArt, getSession, smoke = false, rootDir = os.tmpdir(), projects,
 }) {
   const conversations = library.conversations ?? createConversationStore(rootDir);
   let migration;
@@ -137,6 +137,7 @@ export function createItemChat({
   }
 
   async function generate({ current, message, turns, pictures, maxOutputTokens, onProgress, conversation }) {
+    if (current?.intent?.editorHash) throw new Error("Open the item editor to revise this project.");
     await closedSession();
     const retry = current?.draftIntent && !pictures.length && resumesDraft(message);
     onProgress(retry ? "Resuming saved design" : "Inferring mechanics, quality and artwork");
@@ -207,7 +208,13 @@ export function createItemChat({
     }
     const report = await validateItemPackage(packageDir);
     if (!report.valid || report.itemId !== itemId) throw new Error("The item package failed validation.");
-    await checkEffect({ packageDir, intent });
+    if (intent.editorHash) {
+      if ((await computePackageManifest(packageDir)).packageHash !== intent.editorHash) {
+        throw new Error("The package differs from the validated editor build. Generate it again.");
+      }
+    } else {
+      await checkEffect({ packageDir, intent });
+    }
     const { installed, message } = await install({ packageDir, intent, targetModDir });
     if (!installed) throw new Error(message || "The item could not be installed.");
     const record = current.installed ? current : await library.put({ ...current, installed });
@@ -295,6 +302,11 @@ export function createItemChat({
     open,
     resume,
     send,
+    // Serialize project writes with chat generation, installation and removal.
+    edit: operation => change(async () => {
+      await closedSession();
+      return operation();
+    }),
     sync(itemId) {
       checkId(itemId);
       return change(async () => {
@@ -315,6 +327,7 @@ export function createItemChat({
           if (!result.removed) throw new Error(result.message || "The item could not be removed.");
         }
         const removed = await library.remove(itemId);
+        if (record.intent?.editorHash) await projects.remove(itemId);
         await conversations.remove(record.conversationId);
         return removed;
       });

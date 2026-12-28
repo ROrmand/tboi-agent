@@ -30,7 +30,7 @@ function route(from, to) {
   return `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`;
 }
 
-export function mountMap(root, { plan, sequenceId, images = {}, onSelect, issues = [] }) {
+export function mountMap(root, { plan, sequenceId, images = {}, onSelect, onMove, issues = [] }) {
   const doc = root.ownerDocument;
   const sequence = sequenceId === undefined ? plan.sequences[0] : plan.sequences.find(s => s.id === sequenceId);
   const { tracks, decisions, bindings } = sequence;
@@ -132,6 +132,39 @@ export function mountMap(root, { plan, sequenceId, images = {}, onSelect, issues
     }
   }
   for (const binding of bindings) connect(binding.cue, binding.effect ?? binding.part, binding.outcome);
+  // Keep the coordinate system fixed during a drag. One release is one undo step.
+  if (onMove) for (const [id, node] of nodes) {
+    const { group, x, y } = node;
+    let drag;
+    function move(left, top) {
+      node.x = left;
+      node.y = top;
+      group.setAttribute("transform", `translate(${left} ${top})`);
+      for (const { from, to, path } of edges) if (from === id || to === id) {
+        path.setAttribute("d", route(nodes.get(from), nodes.get(to)));
+      }
+    }
+    group.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || drag) return;
+      group.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, scale: diagram.getScreenCTM().a };
+    });
+    group.addEventListener("pointermove", event => {
+      if (event.pointerId !== drag?.id) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (Math.hypot(dx, dy) < 4) return move(x, y);
+      move(Math.round(x + dx / drag.scale), Math.round(y + dy / drag.scale));
+    });
+    group.addEventListener("pointerup", event => {
+      if (event.pointerId !== drag?.id) return;
+      drag = undefined;
+      if (node.x !== x || node.y !== y) onMove(id, [node.x, node.y]);
+    });
+    group.addEventListener("lostpointercapture", () => {
+      if (drag) move(x, y);
+      drag = undefined;
+    });
+  }
   for (const issue of warnings) {
     if (!nodes.has(issue.nodeId)) continue;
     const message = doc.createElement("p");

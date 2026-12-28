@@ -2,7 +2,7 @@
 
 This plan covers a desktop item editor where a player drafts how an item works before any art or Lua is generated. Art, animation, and mechanics are then produced from that one draft and can be edited separately.
 
-Status: proposed. Review the decisions and open questions before starting implementation.
+The desktop editor is implemented for offline testing. Milestones 6 and 14 still require player confirmation in Isaac. See [Using the item editor](ITEM_EDITOR.md) for the walkthrough and live checks. [Module interfaces](ITEM_EDITOR_INTERFACES.md) records the shared data format.
 
 ## 1. Goal
 
@@ -34,7 +34,7 @@ The reference item for this plan is a casino active item. Using it shows a roule
 - Running model-authored Lua on the host.
 - Release packaging of the editor.
 
-## 4. Current baseline
+## 4. Baseline before the editor
 
 - `desktop/item-chat.mjs` infers an intent and immediately builds Lua and art.
 - `bridge/effect-art.mjs` accepts only `projectile`, `placed_object`, and `effect`, one of each. `bridge/item-intent.mjs` folds unknown art requests into `artDirection`.

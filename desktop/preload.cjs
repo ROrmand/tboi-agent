@@ -3,6 +3,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("workbenchApi", Object.freeze({
+  editor: input => ipcRenderer.invoke("workbench:editor", input),
+  onEditorProgress: callback => {
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on("workbench:editor-progress", listener);
+    return () => ipcRenderer.removeListener("workbench:editor-progress", listener);
+  },
   listItems: () => ipcRenderer.invoke("workbench:list-items"),
   openItem: (itemId) => ipcRenderer.invoke("workbench:open-item", itemId),
   resumeConversation: (id) => ipcRenderer.invoke("workbench:resume-conversation", id),

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ENGINE_SURFACE } from "./engine-surface.mjs";
 import { modelContent } from "./item-author.mjs";
+import { handlerInputs } from "./plan-revision.mjs";
 
 // Only direct operations on the compiler's context. A plan declaration can
 // narrow this list, never grant access to an arbitrary Lua name or receiver.
@@ -21,26 +22,24 @@ const queries = new Map([
 const fields = new Set(["player.Damage", "player.Luck", "player.MoveSpeed", "position.X", "position.Y"]);
 const apiName = name => name.replace(/^player/, "EntityPlayer").replace(/^rng/, "RNG").replace(/^position/, "Vector");
 const supported = new Set([...actions.keys(), ...queries.keys(), ...fields].map(apiName));
+export const handlerApis = Object.freeze([...supported].filter(api => ENGINE_SURFACE.apis.includes(api)));
 
 function check(ok, message) {
   if (!ok) throw new Error("Custom Lua handler: " + message);
 }
 
-function inputs({ plan, effect }) {
+export function validateHandlerInputs({ plan, effect }) {
   check(effect?.kind === "custom_lua" && typeof effect.params?.summary === "string" &&
     effect.params.summary.trim() && Array.isArray(effect.params.apis), "expected a custom_lua effect");
-  const { summary, apis } = effect.params;
+  const { apis } = effect.params;
   for (const api of apis) {
-    check(supported.has(api) && ENGINE_SURFACE.apis.includes(api), "unsupported API " + api);
+    check(handlerApis.includes(api), "unsupported API " + api);
   }
-  const parts = plan.parts.map(part => ({ id: part.id, clips: part.clips.map(clip => clip.id) }));
-  const outcomes = (plan.sequences ?? []).filter(sequence => sequence.bindings.some(b => b.effect === effect.id))
-    .flatMap(sequence => sequence.decisions.flatMap(d => d.outcomes.map(o => o.id)));
-  return { id: effect.id, summary, apis: [...apis].sort(), parts, outcomes };
+  return handlerInputs(plan, effect);
 }
 
 export function handlerHash(options) {
-  return createHash("sha256").update(JSON.stringify(inputs(options))).digest("hex");
+  return createHash("sha256").update(JSON.stringify(validateHandlerInputs(options))).digest("hex");
 }
 
 // Consume every character. Strings can only be plain plan IDs. Do not strip
@@ -63,7 +62,7 @@ const reserved = new Set(("and break do else elseif end false for function goto 
   "return then true until while player position rng outcome play spawn").split(" "));
 
 export function validateHandler(body, options) {
-  const { apis, parts, outcomes } = inputs(options);
+  const { apis, parts, outcomes } = validateHandlerInputs(options);
   const tokens = tokenize(body);
   const used = new Set();
   let index = 0, calls = 0;
@@ -176,7 +175,7 @@ export function validateHandler(body, options) {
 }
 
 export async function generateHandler({ plan, effect, modelClient, maxOutputTokens = 1024 }) {
-  const input = inputs({ plan, effect });
+  const input = validateHandlerInputs({ plan, effect });
   check(typeof modelClient === "function" || typeof modelClient?.complete === "function", "missing model client");
   const signatures = [...actions, ...queries].filter(([name]) => input.apis.includes(apiName(name)))
     .map(([name, args]) => name + "(" + args.join(", ") + ")");

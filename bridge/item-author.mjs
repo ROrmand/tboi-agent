@@ -743,8 +743,13 @@ export function createHttpModelComplete(options = {}) {
 
     const chat = request.kind === "chat";
     const intent = request.kind === "intent";
-    const hasPictures = intent && request.images?.length;
-    const system = chat
+    const plan = request.kind === "plan";
+    const hasPictures = (intent || plan) && request.images?.length;
+    const system = plan
+      ? "Return one item plan as JSON following the supplied schema. Do not generate art, XML or Lua."
+      : request.kind === "handler"
+      ? "Return only the requested JSON for a single restricted Lua handler body. Do not register callbacks or load files."
+      : chat
       ? "Discuss Isaac item ideas in concise plain text. Answer the latest message using the supplied conversation as context. You cannot build, install, run code or modify files here. Never claim those actions. Distinguish proposed ideas from saved behavior. For failure questions use lastError as evidence and avoid guessing causes. If useful, ask a short follow-up."
       : intent
         ? "Interpret an item request using the requested JSON schema. Return JSON only."
