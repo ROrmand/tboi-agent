@@ -303,7 +303,36 @@ export const ANIMATED_EFFECT_CLIPS = Object.freeze({
   effect: { Play: cells(12) },
 });
 
+function validPartName(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(value) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|constructor|prototype)$/.test(value);
+}
+
+// Both formats install under the item's effects directory. Only parts keep their subdirectory.
 export function getDeclaredEffectAssetPaths(spec) {
+  if (spec?.parts !== undefined) {
+    if (spec.effectAssets !== undefined) {
+      throw new ItemPackageError("INVALID_SPEC", "spec.parts and spec.effectAssets are mutually exclusive");
+    }
+    if (!Array.isArray(spec.parts) || spec.parts.length > 8) {
+      throw new ItemPackageError("INVALID_SPEC", "spec.parts must be an array of at most 8 parts");
+    }
+    const paths = [];
+    const tears = new Set(getDeclaredTearAssetPaths(spec).map((file) => file.toLowerCase()));
+    for (const part of spec.parts) {
+      if (!isPlainObject(part) || !validPartName(part.id) || part.id === "icon" || part.id.includes("save") ||
+          Object.keys(part).length !== 4 || part.atlas !== `parts/${part.id}.png` || part.anm2 !== `parts/${part.id}.anm2` ||
+          !Array.isArray(part.clips) || !part.clips.length || part.clips.length > 6 ||
+          new Set(part.clips).size !== part.clips.length || !part.clips.every(validPartName)) {
+        throw new ItemPackageError("INVALID_SPEC", "Invalid spec.parts entry. Expected a safe part id, matching paths and 1 to 6 unique clip names.");
+      }
+      if (paths.includes(part.atlas) || tears.has(part.atlas) || tears.has(part.anm2)) {
+        throw new ItemPackageError("INVALID_SPEC", `Duplicate asset paths for ${part.id}`);
+      }
+      paths.push(part.atlas, part.anm2);
+    }
+    return paths;
+  }
   if (spec?.effectAssets === undefined) return [];
   if (!Array.isArray(spec.effectAssets)) {
     throw new ItemPackageError("INVALID_SPEC", "spec.effectAssets must be an array");
@@ -458,7 +487,7 @@ function normalizeExtraFiles(extraFiles, spec) {
     if (!allowedAssetPaths.has(safePath)) {
       throw new ItemPackageError(
         "INVALID_EXTRA_FILE",
-        `Undeclared extra file ${JSON.stringify(safePath)}: declare assets in spec.effectAssets or spec.tearAssets or use tear.png / tear.anm2`,
+        `Undeclared extra file ${JSON.stringify(safePath)}: declare assets in spec.parts, spec.effectAssets or spec.tearAssets or use tear.png / tear.anm2`,
         { path: safePath },
       );
     }
@@ -702,7 +731,7 @@ export function packageSyncTargets(itemId, declaredFiles, resolvedDir, spec) {
     rawEntries.push({
       sourcePath: path.resolve(resolvedDir, asset),
       targetRelative: effects.has(asset)
-        ? `resources/gfx/effects/custom/${itemId}/${path.posix.basename(asset)}`
+        ? `resources/gfx/effects/custom/${itemId}/${spec.parts ? asset : path.posix.basename(asset)}`
         : `resources/gfx/tears/custom/${itemId}/${asset}`,
       kind: "art",
     });

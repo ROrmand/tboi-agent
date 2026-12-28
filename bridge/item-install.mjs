@@ -1,4 +1,5 @@
 import { lstat, readFile, realpath, rm, rmdir, writeFile } from "node:fs/promises";
+import { checkModPaths as checkPaths } from "./sync-mod.mjs";
 import path from "node:path";
 import {
   assertSafeTargetModDir, ensureCustomItemsRegistryLoader, generateCustomItemsRegistryLua,
@@ -19,29 +20,6 @@ async function requireClosed(detect) {
     throw new Error("Close Isaac and try again when the game can be verified closed.");
   }
   return status;
-}
-
-// A lexical allowlist alone cannot prevent writes through a junction or linked file.
-async function checkPaths(root, files) {
-  const checked = new Set();
-  for (const file of files) {
-    let current = root;
-    for (const part of file.split("/")) {
-      current = path.join(current, part);
-      if (checked.has(current)) continue;
-      const info = await lstat(current).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-      if (!info) break;
-      if (info.isSymbolicLink() || (info.isFile() && info.nlink > 1)) {
-        throw new Error("A linked mod file or folder prevents safe changes.");
-      }
-      if (current === path.join(root, file) ? !info.isFile() : !info.isDirectory()) {
-        throw new Error("Check the installed mod folder for conflicting files or directories.");
-      }
-      checked.add(current);
-    }
-  }
 }
 
 async function installedMod(targetModDir) {

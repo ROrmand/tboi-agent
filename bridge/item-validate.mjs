@@ -110,6 +110,7 @@ const ALLOWED_SPEC_KEYS = new Set([
   "cacheFlags",
   "tearAssets",
   "effectAssets",
+  "parts",
 ]);
 const ALLOWED_TEST_SCENARIO_KEYS = new Set(["setup", "action", "expected", "continueCheck"]);
 const ALLOWED_TEAR_ASSET_KEYS = new Set(["atlas", "anm2"]);
@@ -970,6 +971,67 @@ function validateAtlasAnm2(source, asset, clips, animated) {
   return [];
 }
 
+// Used by both package validation and library previews. The XML never supplies a file to open.
+export async function decodePartAtlas(asset, png, xml) {
+  const image = sharp(png, { limitInputPixels: 1024 * 1024 });
+  const { format, width, height } = await image.metadata();
+  if (format !== "png" || width > 1024 || height > 1024) throw new Error("Expected a PNG atlas up to 1024x1024.");
+  const parsed = parseXmlDocument(xml);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const { root } = parsed;
+  function single(parent, tag) {
+    const matches = parent.children.filter(node => node.tag === tag);
+    if (matches.length !== 1) throw new Error(`Expected one ${tag}.`);
+    return matches[0];
+  }
+  const content = single(root, "Content");
+  const sheet = single(single(content, "Spritesheets"), "Spritesheet");
+  const layer = single(single(content, "Layers"), "Layer");
+  if (root.tag !== "AnimatedActor" || single(root, "Info").attrs.Fps !== "30" ||
+      sheet.attrs.Path !== `${asset.id}.png` || sheet.attrs.Id !== "0" ||
+      layer.attrs.Id !== "0" || layer.attrs.SpritesheetId !== "0") {
+    throw new Error("Expected a 30 fps actor with one layer referencing the adjacent atlas.");
+  }
+  const animations = single(root, "Animations");
+  if (animations.attrs.DefaultAnimation !== asset.clips[0] || animations.children.length !== asset.clips.length) {
+    throw new Error("Expected the declared animations and default clip.");
+  }
+  const cells = new Set();
+  let geometry;
+  const clips = asset.clips.map(name => {
+    const clip = animations.children.find(node => node.tag === "Animation" && node.attrs.Name === name);
+    if (!clip || !["true", "false"].includes(clip.attrs.Loop)) throw new Error(`Invalid clip ${name}.`);
+    const track = single(single(clip, "LayerAnimations"), "LayerAnimation");
+    if (track.attrs.LayerId !== "0" || !track.children.length || track.children.length > 32) {
+      throw new Error(`Expected 1 to 32 layer frames for ${name}.`);
+    }
+    let ticks = 0;
+    for (const { tag, attrs } of track.children) {
+      const w = Number(attrs.Width), h = Number(attrs.Height);
+      const x = Number(attrs.XCrop), y = Number(attrs.YCrop);
+      const px = Number(attrs.XPivot), py = Number(attrs.YPivot);
+      const delay = Number(attrs.Delay);
+      const cell = `${x},${y}`;
+      geometry ??= [w, h, px, py];
+      if (tag !== "Frame" || !Number.isInteger(w) || w < 8 || w > 128 || !Number.isInteger(h) || h < 8 || h > 128 ||
+          !(px >= 0 && px <= w && py >= 0 && py <= h) || geometry.some((n, i) => n !== [w, h, px, py][i]) ||
+          width % w || height % h || !(x >= 0 && x % w === 0 && x + w <= width && y >= 0 && y % h === 0 && y + h <= height) ||
+          cells.has(cell) || !Number.isInteger(delay) || delay < 1 || delay > 300) {
+        throw new Error(`Invalid frame geometry, crop or delay in ${name}.`);
+      }
+      cells.add(cell);
+      ticks += delay;
+    }
+    const rootTrack = single(clip, "RootAnimation");
+    if (clip.attrs.FrameNum !== String(ticks) || rootTrack.children.length !== 1 ||
+        single(rootTrack, "Frame").attrs.Delay !== String(ticks)) {
+      throw new Error(`Invalid duration for ${name}.`);
+    }
+    return { name, loop: clip.attrs.Loop === "true", frames: track.children };
+  });
+  return { pixels: await image.ensureAlpha().raw().toBuffer(), width, clips };
+}
+
 async function validateEffectImages(dir, spec) {
   try {
     getDeclaredEffectAssetPaths(spec);
@@ -977,6 +1039,15 @@ async function validateEffectImages(dir, spec) {
     return [{ check: "images", code: "EFFECT_ASSETS_INVALID", message: error.message }];
   }
   const errors = [];
+  for (const part of spec?.parts ?? []) {
+    try {
+      const png = await readFile(path.join(dir, part.atlas));
+      const xml = await readFile(path.join(dir, part.anm2), "utf8");
+      await decodePartAtlas(part, png, xml);
+    } catch (error) {
+      errors.push({ check: "images", code: "PART_ASSET_INVALID", message: `${part.id}: ${error.message}` });
+    }
+  }
   for (const asset of spec?.effectAssets ?? []) {
     const clips = EFFECT_CLIPS[asset.id];
     const animatedClips = ANIMATED_EFFECT_CLIPS[asset.id];

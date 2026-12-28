@@ -1,4 +1,4 @@
-import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { checkConditionHandlers, checkConditionMetadata } from '../scripts/generate-condition-metadata.mjs';
 import { checkEffectMetadata } from '../scripts/generate-effect-metadata.mjs';
@@ -7,7 +7,10 @@ import {
   mergeCustomItemsXml,
   readInstalledCustomItemDescriptors,
 } from "./custom-items-manifest.mjs";
-import { buildPackageSyncEntries, isPathInside, ItemPackageError, validateSyncEntry } from "./item-package.mjs";
+import {
+  buildPackageSyncEntries, computeBufferHash, computeFileHash, getDeclaredEffectAssetPaths,
+  isPathInside, ItemPackageError, validateSyncEntry,
+} from "./item-package.mjs";
 import { validateItemPackage } from "./item-validate.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -54,12 +57,36 @@ export const MOD_FILES = [
   "resources/gfx/items/collectibles/singularity_terminal.png",
 ];
 
+// A lexical allowlist alone cannot prevent writes through a junction or linked file.
+export async function checkModPaths(root, files) {
+  const checked = new Set();
+  for (const file of files) {
+    let current = root;
+    for (const part of file.split("/")) {
+      current = path.join(current, part);
+      if (checked.has(current)) continue;
+      const info = await lstat(current).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (!info) break;
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink > 1)) {
+        throw new Error("A linked mod file or folder prevents safe changes.");
+      }
+      if (current === path.join(root, file) ? !info.isFile() : !info.isDirectory()) {
+        throw new Error("Check the installed mod folder for conflicting files or directories.");
+      }
+      checked.add(current);
+    }
+  }
+}
+
 async function collectCustomEntries(
   packageDirs = [],
   extraEntries = [],
   { luaOnly = false, validate = true } = {},
 ) {
   const entries = [];
+  const packageSpecs = [];
   const seenTargets = new Set();
 
   for (const pkgDir of packageDirs) {
@@ -75,6 +102,9 @@ async function collectCustomEntries(
     }
     const pkgEntries = await buildPackageSyncEntries(pkgDir);
     for (const entry of pkgEntries) {
+      if (!luaOnly && entry.kind === "xml" && entry.targetRelative.endsWith("/spec.json")) {
+        packageSpecs.push(entry.targetRelative);
+      }
       if (seenTargets.has(entry.targetRelative)) {
         throw new ItemPackageError(
           "DUPLICATE_SYNC_TARGET",
@@ -107,12 +137,45 @@ async function collectCustomEntries(
   }
 
   if (luaOnly) {
-    return entries.filter((entry) => entry.kind === "lua" && entry.targetRelative.endsWith(".lua"));
+    return { entries: entries.filter((entry) => entry.kind === "lua" && entry.targetRelative.endsWith(".lua")), packageSpecs };
   }
-  return entries;
+  return { entries, packageSpecs };
 }
 
-async function copyAllowlistedEntries(entries, target) {
+// Only the previous package's declared, unchanged part files belong to this replacement.
+// Capture ownership before copying the new manifest, and never sweep the directory.
+async function stalePartFiles(root, packageSpecs, incoming) {
+  const stale = [];
+  for (const relative of packageSpecs) {
+    const manifestPath = path.posix.join(path.posix.dirname(relative), "manifest.json");
+    await checkModPaths(root, [relative, manifestPath]);
+    const bytes = await readFile(path.join(root, relative)).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!bytes) continue;
+    const spec = JSON.parse(bytes);
+    if (!spec?.parts?.length) continue;
+    const itemId = relative.split("/")[1];
+    const manifest = JSON.parse(await readFile(path.join(root, manifestPath), "utf8"));
+    if (spec.itemId !== itemId || manifest.itemId !== itemId ||
+        manifest.files.find(file => file.path === "spec.json")?.sha256 !== computeBufferHash(bytes)) {
+      throw new Error("Cannot verify the previously installed parts.");
+    }
+    for (const file of getDeclaredEffectAssetPaths(spec)) {
+      const target = `resources/gfx/effects/custom/${itemId}/${file}`;
+      if (incoming.has(target)) continue;
+      await checkModPaths(root, [target]);
+      const fullPath = path.join(root, target);
+      const hash = await computeFileHash(fullPath).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (hash && hash === manifest.files.find(entry => entry.path === file)?.sha256) stale.push(fullPath);
+    }
+  }
+  return stale;
+}
+
+async function copyAllowlistedEntries({ entries, packageSpecs }, target) {
   const to = path.resolve(target);
   const resolvedPairs = entries.map((entry) => {
     const destination = path.resolve(to, entry.targetRelative);
@@ -125,12 +188,14 @@ async function copyAllowlistedEntries(entries, target) {
     return { entry, destination };
   });
 
+  const stale = await stalePartFiles(to, packageSpecs, new Set(entries.map(entry => entry.targetRelative)));
   const copied = [];
   for (const { entry, destination } of resolvedPairs) {
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(entry.sourcePath, destination);
     copied.push(entry.targetRelative);
   }
+  for (const file of stale) await rm(file, { force: true });
   return copied;
 }
 

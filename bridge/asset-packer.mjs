@@ -73,7 +73,7 @@ async function fitFrame(buffer, template, index, sharedBounds) {
   return fitted;
 }
 
-function buildAnm2(template, id, cells) {
+export function buildAnm2(template, id, cells) {
   const { cellWidth, cellHeight, pivotX, pivotY } = template;
   const animations = template.animations.map(({ name, loop, frames }) => {
     const duration = frames.reduce((total, frame) => total + frame.delay, 0);
