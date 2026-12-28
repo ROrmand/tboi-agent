@@ -1,0 +1,146 @@
+.edit-controls {
+  --edit-line: #87654d75;
+  --edit-accent: #8c3225;
+  --edit-track: #315e59;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font: 14px/1.4 "Segoe UI", sans-serif;
+  color: #31221b;
+  overflow-wrap: anywhere;
+}
+.edit-controls :is(fieldset, details, .edit-key, .edit-row, .edit-strip) { min-width: 0 }
+.edit-controls fieldset {
+  border: 1px solid var(--edit-line);
+  background: #fff4db57;
+  border-radius: 8px 5px 9px 6px;
+  padding: 6px 10px 10px;
+  margin: 0;
+}
+.edit-controls legend {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 750;
+  color: #573929;
+  padding-inline: 5px;
+}
+.edit-controls :is(legend, label)::first-letter { text-transform: uppercase }
+.edit-controls :is(fieldset, details, .edit-key) > * + *:not(:nth-child(2)),
+.edit-controls :is(details, .edit-key) > :nth-child(2) { margin-top: 8px }
+.edit-controls p { color: #684f3d; font-size: 13px }
+.edit-controls .edit-row { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 6px }
+.edit-controls label { display: block; flex: 1 1 76px; min-width: 0; color: #5f4634; font-size: 12px; font-weight: 650 }
+.edit-controls label:has(select) { flex-basis: 100px }
+.edit-controls label:has([type=checkbox]) { flex: 0 1 auto; cursor: pointer }
+.edit-controls :is(input, select, button) {
+  border: 1px solid var(--edit-line);
+  font: 14px/1.3 "Segoe UI", sans-serif;
+  color: #31221b;
+  border-radius: 5px;
+  min-width: 0;
+}
+.edit-controls :is(input, select) {
+  display: block;
+  margin: 2px 0 0;
+  background: #fff8e9;
+  width: 100%;
+  height: 32px;
+  padding: 4px 6px;
+  accent-color: var(--edit-accent);
+  font-variant-numeric: tabular-nums;
+}
+.edit-controls input[type=checkbox] { width: 19px; margin-inline: auto; cursor: pointer }
+.edit-controls input[type=range] { flex: 1; padding: 0; cursor: ew-resize }
+.edit-controls input:invalid { border-color: var(--edit-accent); background: #ffe2d1 }
+.edit-controls button {
+  padding: 5px 9px;
+  min-height: 32px;
+  font-weight: 650;
+  background: #f9e8cf;
+  box-shadow: 0 1px #875e4055;
+}
+.edit-controls button:hover:enabled { border-color: currentColor; color: var(--edit-accent) }
+.edit-controls :focus-visible { outline: 3px solid #a14427; outline-offset: 2px }
+.edit-controls summary { color: #644630; cursor: pointer; font-weight: 650; padding: 4px 0 }
+.edit-controls summary:hover { color: var(--edit-accent) }
+.edit-controls :is(.edit-delete, .edit-issues, .edit-error) { color: var(--edit-accent) }
+.edit-controls .edit-issues {
+  padding: 6px 10px 6px 25px;
+  margin: 0;
+  border-left: 3px solid;
+  background: #ffebd2;
+  font-weight: 600;
+}
+.edit-timeline .edit-time { align-self: center; font-weight: 700; font-variant-numeric: tabular-nums }
+.edit-timeline .edit-key { padding-top: 8px; border-top: 1px dashed var(--edit-line) }
+.edit-timeline .edit-strip {
+  display: grid;
+  grid-template-columns: min(31%, 116px) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.edit-timeline .edit-span { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums }
+.edit-timeline .edit-rail {
+  position: relative;
+  height: 32px;
+  margin-inline: 14px;
+  cursor: crosshair;
+  background: repeating-linear-gradient(90deg, #805b393b 0 1px, transparent 1px 10%), #8d66441f;
+  border-radius: 3px;
+}
+.edit-timeline .edit-rail::after {
+  content: "";
+  position: absolute;
+  inset: -3px auto -3px var(--edit-time);
+  width: 2px;
+  background: #a43223;
+  pointer-events: none;
+}
+.edit-timeline .edit-bar { position: absolute; top: 3px; height: 26px }
+.edit-timeline .edit-rail button {
+  position: absolute;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--edit-track);
+  color: #fff2c6;
+  box-shadow: none;
+  touch-action: none;
+  cursor: grab;
+}
+.edit-timeline .edit-rail button:hover:enabled { background: #204440 }
+.edit-timeline .edit-rail button:active { cursor: grabbing }
+.edit-timeline .edit-bar .edit-move { width: 100%; min-width: 1px; border-radius: 0 }
+.edit-timeline .edit-move span {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #ffe5a0;
+  pointer-events: none;
+}
+.edit-timeline .edit-bar :is(.edit-start, .edit-end) {
+  width: 13px;
+  cursor: ew-resize;
+  background: #244945;
+}
+.edit-timeline .edit-bar .edit-start { right: 100%; border-radius: 5px 0 0 5px }
+.edit-timeline .edit-bar .edit-end { left: 100%; border-radius: 0 5px 5px 0 }
+.edit-timeline .edit-bar :is(.edit-start, .edit-end)::before {
+  content: "";
+  display: block;
+  margin: auto;
+  width: 2px;
+  height: 12px;
+  background: #fff2c6;
+}
+.edit-timeline .edit-rail .edit-pin {
+  width: 24px;
+  transform: translateX(-50%);
+  background: var(--edit-accent);
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+}
+.edit-timeline .edit-pin:focus-visible { box-shadow: inset 0 0 0 3px #ffd26d }
