@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tboi-agent.local/schemas/item-plan.schema.json",
+  "title": "Item editor plan v1",
+  "description": "Times are integer ticks at 30 Hz. The bridge also validates UTF-8 byte limits, references, ID uniqueness, relationships, timing, atlas capacity and decision totals.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "item", "style", "parts", "sequences", "effects", "layout"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "type", "quality", "charges"],
+      "properties": {
+        "name": { "$ref": "#/$defs/itemText" },
+        "description": { "$ref": "#/$defs/itemText" },
+        "type": { "enum": ["active", "passive"] },
+        "quality": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "charges": { "type": "integer", "minimum": 0, "maximum": 12 }
+      },
+      "if": { "properties": { "type": { "const": "passive" } } },
+      "then": { "properties": { "charges": { "const": 0 } } }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["palette", "description"],
+      "properties": {
+        "palette": {
+          "type": "array", "minItems": 1, "maxItems": 64,
+          "items": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+        },
+        "description": { "$ref": "#/$defs/brief" }
+      }
+    },
+    "parts": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/part" } },
+    "sequences": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/sequence" } },
+    "effects": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/effect" } },
+    "layout": {
+      "type": "object", "maxProperties": 156,
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "items": { "type": "number", "minimum": -100000, "maximum": 100000 }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|constructor|prototype)$)[a-z][a-z0-9_]{0,31}$"
+    },
+    "partId": {
+      "type": "string",
+      "pattern": "^(?!.*save)(?!(?:icon|con|prn|aux|nul|com[1-9]|lpt[1-9]|constructor|prototype)$)[a-z][a-z0-9_]{0,31}$"
+    },
+    "itemText": {
+      "type": "string", "maxLength": 64, "pattern": "^(?!.*[\\x00-\\x1f])(?=.*\\S)",
+      "description": "Nonblank display text up to 64 UTF-8 bytes."
+    },
+    "brief": { "type": "string", "maxLength": 1024, "pattern": "^(?![\\s\\S]*\\x00)(?=[\\s\\S]*\\S)" },
+    "duration": { "type": "integer", "minimum": 1, "maximum": 300 },
+    "tick": { "type": "integer", "minimum": 0, "maximum": 300 },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "size", "pivot", "description", "source", "locked", "clips"],
+      "properties": {
+        "id": { "$ref": "#/$defs/partId" },
+        "role": { "enum": ["overlay", "attached", "world", "projectile", "burst"] },
+        "parent": { "$ref": "#/$defs/partId" },
+        "size": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "type": "integer", "minimum": 8, "maximum": 128 }
+        },
+        "pivot": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "type": "number", "minimum": 0, "maximum": 128 }
+        },
+        "description": { "$ref": "#/$defs/brief" },
+        "source": { "enum": ["placeholder", "generated", "imported"] },
+        "locked": { "type": "boolean" },
+        "clips": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/$defs/clip" } },
+        "slots": {
+          "description": "Outcome IDs mapped to clockwise degrees from twelve.",
+          "type": "object", "maxProperties": 6400,
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 }
+        }
+      },
+      "if": { "properties": { "role": { "const": "attached" } } },
+      "then": { "required": ["parent"] },
+      "else": { "properties": { "parent": false } }
+    },
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "loop", "frames"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "loop": { "type": "boolean" },
+        "frames": {
+          "type": "array", "minItems": 1, "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "delay"],
+            "properties": {
+              "ref": { "type": "integer", "minimum": 0, "maximum": 31 },
+              "delay": { "$ref": "#/$defs/duration" }
+            }
+          }
+        }
+      }
+    },
+    "sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "trigger", "duration", "onInterrupt", "tracks", "cues", "decisions", "bindings"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "trigger": { "enum": ["on_use", "on_fire", "on_hit", "on_kill", "on_room_enter", "on_room_clear"] },
+        "duration": { "$ref": "#/$defs/duration" },
+        "onInterrupt": { "enum": ["cancel", "finish_now"] },
+        "tracks": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/track" } },
+        "cues": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/cue" } },
+        "decisions": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/decision" } },
+        "bindings": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/binding" } }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "clip", "start"],
+      "properties": {
+        "part": { "$ref": "#/$defs/partId" },
+        "clip": { "$ref": "#/$defs/id" },
+        "start": { "$ref": "#/$defs/tick" },
+        "end": { "$ref": "#/$defs/duration" },
+        "keyframes": { "type": "array", "maxItems": 301, "items": { "$ref": "#/$defs/keyframe" } },
+        "target": { "$ref": "#/$defs/id" },
+        "orbit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["radius", "turns"],
+          "properties": {
+            "radius": { "type": "number", "minimum": 0, "maximum": 1024 },
+            "turns": { "type": "number", "minimum": -100, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "keyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tick"],
+      "properties": {
+        "tick": { "$ref": "#/$defs/tick" },
+        "offset": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "type": "number", "minimum": -4096, "maximum": 4096 }
+        },
+        "rotation": { "type": "number", "minimum": -36000, "maximum": 36000 },
+        "scale": { "type": "number", "exclusiveMinimum": 0, "maximum": 16 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "easing": { "enum": ["linear", "ease_out"] }
+      }
+    },
+    "cue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "tick": { "$ref": "#/$defs/tick" },
+        "event": { "const": "impact" }
+      },
+      "oneOf": [{ "required": ["tick"] }, { "required": ["event"] }]
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "outcomes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "outcomes": {
+          "type": "array", "minItems": 1, "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "weight"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "weight": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 }
+            }
+          }
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cue"],
+      "properties": {
+        "cue": { "$ref": "#/$defs/id" },
+        "effect": { "$ref": "#/$defs/id" },
+        "part": { "$ref": "#/$defs/partId" },
+        "clip": { "$ref": "#/$defs/id" },
+        "outcome": { "$ref": "#/$defs/id" }
+      },
+      "if": { "required": ["effect"] },
+      "then": { "properties": { "part": false, "clip": false } },
+      "else": { "required": ["part", "clip"] }
+    },
+    "effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["stat_boost", "heal", "give_pickup", "damage_radius", "status_radius", "custom_lua"] },
+        "params": { "type": "object" }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "stat_boost" }, "params": { "$ref": "#/$defs/stat_boost" } } },
+        { "properties": { "kind": { "const": "heal" }, "params": { "$ref": "#/$defs/heal" } } },
+        { "properties": { "kind": { "const": "give_pickup" }, "params": { "$ref": "#/$defs/give_pickup" } } },
+        { "properties": { "kind": { "const": "damage_radius" }, "params": { "$ref": "#/$defs/damage_radius" } } },
+        { "properties": { "kind": { "const": "status_radius" }, "params": { "$ref": "#/$defs/status_radius" } } },
+        { "properties": { "kind": { "const": "custom_lua" }, "params": { "$ref": "#/$defs/custom_lua" } } }
+      ]
+    },
+    "stat_boost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stat", "amount"],
+      "properties": {
+        "stat": { "enum": ["damage", "speed"] },
+        "amount": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 }
+      }
+    },
+    "heal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount"],
+      "properties": { "amount": { "type": "integer", "minimum": 1, "maximum": 24 } }
+    },
+    "give_pickup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pickup", "amount"],
+      "properties": {
+        "pickup": { "enum": ["coin", "bomb", "key"] },
+        "amount": { "type": "integer", "minimum": 1, "maximum": 99 }
+      }
+    },
+    "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1024 },
+    "damage_radius": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["radius", "damage"],
+      "properties": {
+        "radius": { "$ref": "#/$defs/radius" },
+        "damage": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 }
+      }
+    },
+    "status_radius": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["radius", "status", "duration"],
+      "properties": {
+        "radius": { "$ref": "#/$defs/radius" },
+        "status": { "enum": ["freeze", "poison", "slow"] },
+        "duration": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "custom_lua": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "apis"],
+      "properties": {
+        "summary": { "$ref": "#/$defs/brief" },
+        "apis": {
+          "type": "array", "maxItems": 32,
+          "items": { "type": "string", "maxLength": 128, "pattern": "^(?!.*[\\x00-\\x1f])(?=.*\\S)" }
+        }
+      }
+    }
+  }
+}

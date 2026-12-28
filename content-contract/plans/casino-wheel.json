@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "item": {
+    "name": "Casino Wheel",
+    "description": "Red for damage, black for coins, green for health",
+    "type": "active",
+    "quality": 3,
+    "charges": 4
+  },
+  "style": {
+    "palette": ["#251b22", "#c33537", "#26935c", "#eab651", "#fff4d7"],
+    "description": "Chunky pixel art with dark outlines, warm brass rims and ivory highlights."
+  },
+  "parts": [
+    {
+      "id": "wheel",
+      "role": "overlay",
+      "size": [64, 64],
+      "pivot": [32, 32],
+      "description": "Top-down roulette wheel with red at twelve, black at six and green at ten.",
+      "source": "placeholder",
+      "locked": false,
+      "clips": [
+        { "id": "idle", "loop": false, "frames": [{ "ref": 0, "delay": 2 }] },
+        { "id": "spin", "loop": true, "frames": [{ "ref": 0, "delay": 2 }] }
+      ],
+      "slots": { "red": 0, "black": 180, "green": 300 }
+    },
+    {
+      "id": "ball",
+      "role": "attached",
+      "parent": "wheel",
+      "size": [16, 16],
+      "pivot": [8, 8],
+      "description": "Small ivory ball with one bright glint.",
+      "source": "placeholder",
+      "locked": false,
+      "clips": [
+        { "id": "idle", "loop": false, "frames": [{ "ref": 0, "delay": 2 }] }
+      ]
+    },
+    {
+      "id": "payout_flash",
+      "role": "burst",
+      "size": [48, 48],
+      "pivot": [24, 24],
+      "description": "A red, black or green starburst edged in gold, matching the winning slot.",
+      "source": "placeholder",
+      "locked": false,
+      "clips": [
+        { "id": "red", "loop": false, "frames": [{ "ref": 0, "delay": 18 }] },
+        { "id": "black", "loop": false, "frames": [{ "ref": 0, "delay": 18 }] },
+        { "id": "green", "loop": false, "frames": [{ "ref": 0, "delay": 18 }] }
+      ]
+    }
+  ],
+  "sequences": [
+    {
+      "id": "spin",
+      "trigger": "on_use",
+      "duration": 78,
+      "onInterrupt": "cancel",
+      "tracks": [
+        {
+          "part": "wheel",
+          "clip": "spin",
+          "start": 0,
+          "target": "payout",
+          "keyframes": [
+            { "tick": 0, "offset": [0, -48], "rotation": 0 },
+            { "tick": 60, "rotation": 1080, "easing": "ease_out" }
+          ]
+        },
+        {
+          "part": "ball",
+          "clip": "idle",
+          "start": 0,
+          "orbit": { "radius": 24, "turns": 4 },
+          "keyframes": [{ "tick": 0 }, { "tick": 60 }]
+        }
+      ],
+      "cues": [
+        { "id": "spin_start", "tick": 0 },
+        { "id": "ball_landed", "tick": 60 },
+        { "id": "finished", "tick": 78 }
+      ],
+      "decisions": [
+        {
+          "id": "payout",
+          "outcomes": [
+            { "id": "red", "weight": 50 },
+            { "id": "black", "weight": 40 },
+            { "id": "green", "weight": 10 }
+          ]
+        }
+      ],
+      "bindings": [
+        { "cue": "ball_landed", "outcome": "red", "part": "payout_flash", "clip": "red" },
+        { "cue": "ball_landed", "outcome": "black", "part": "payout_flash", "clip": "black" },
+        { "cue": "ball_landed", "outcome": "green", "part": "payout_flash", "clip": "green" },
+        { "cue": "ball_landed", "outcome": "red", "effect": "damage_boost" },
+        { "cue": "ball_landed", "outcome": "black", "effect": "coins" },
+        { "cue": "ball_landed", "outcome": "green", "effect": "heal" }
+      ]
+    }
+  ],
+  "effects": [
+    { "id": "damage_boost", "kind": "stat_boost", "params": { "stat": "damage", "amount": 1.5 } },
+    { "id": "coins", "kind": "give_pickup", "params": { "pickup": "coin", "amount": 3 } },
+    { "id": "heal", "kind": "heal", "params": { "amount": 2 } }
+  ],
+  "layout": {}
+}
