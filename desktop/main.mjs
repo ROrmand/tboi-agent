@@ -208,7 +208,7 @@ function createMainWindow() {
     minWidth: 1080,
     minHeight: 700,
     show: !isSmokeTest,
-    title: "Item Library",
+    title: "Item Workbench",
     backgroundColor: "#161311",
     webPreferences: {
       ...(isSmokeTest && { partition: "workbench-smoke" }),
@@ -242,7 +242,19 @@ async function runSmokeTest(win) {
       (async () => {
         const api = window.workbenchApi;
         const items = await api.listItems();
-        document.querySelector("#example").click();
+        const select = selector => document.querySelector(selector);
+        async function ready() {
+          const deadline = Date.now() + 8000;
+          while (select("#sequence").disabled && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+          if (select("#error").textContent || select("#sequence").disabled) {
+            throw new Error(select("#error").textContent || "Workbench did not become ready.");
+          }
+        }
+        await ready();
+        if (select("dialog") || select("#chatbot-panel").hidden) throw new Error("Expected the Chatbot tab.");
+        select("#example").click();
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 32;
         canvas.getContext("2d").fillRect(0, 0, 32, 32);
@@ -258,42 +270,51 @@ async function runSmokeTest(win) {
         await preview()?.decode();
         const reference = Boolean(preview()?.naturalWidth);
         const enabled = !document.querySelector("#send").disabled;
-        document.querySelector("#advanced").click();
-        const advanced = document.querySelector("#drawer").open;
-        document.querySelector("#close").click();
-        const editorDeadline = Date.now() + 8000;
-        while (document.querySelector("#open-editor").inert && Date.now() < editorDeadline) {
-          await new Promise(resolve => setTimeout(resolve, 25));
+        await ready();
+        select("#sequence").click();
+        if (select("#sequence-panel").hidden || select("#ed-empty").hidden) throw new Error("Missing sequence starter.");
+        select("#ed-example").click();
+        await ready();
+        const editor = Boolean(select("#ed-map svg") && select("#ed-stage canvas"));
+        if (!editor || select("#ed-build").disabled || !select("#install").disabled) {
+          throw new Error("Casino preview or draft actions unavailable.");
         }
-        document.querySelector("#open-editor").click();
-        while (!document.querySelector("#ed-stage canvas") && Date.now() < editorDeadline) {
-          await new Promise(resolve => setTimeout(resolve, 25));
-        }
-        const editor = Boolean(document.querySelector("#ed-map svg") && document.querySelector("#ed-stage canvas"));
-        if (!editor) throw new Error(document.querySelector("#error").textContent || "Editor did not open.");
-        for (const view of ["art", "sketch", "settings", "design"]) {
-          document.querySelector('[data-view="' + view + '"]').click();
-          if (!document.querySelector("#ed-" + view).childElementCount) throw new Error("Empty editor " + view);
-        }
-        const select = selector => document.querySelector("#editor " + selector);
         select(".stage-cues button:nth-child(2)").click();
-        if (select(".edit-time").textContent !== "60 / 78 ticks") throw new Error("Timeline seek failed");
-        const addEffect = Array.from(document.querySelectorAll("#ed-inspector button")).find(b => b.textContent === "+ Effect");
-        addEffect.click();
-        if (select("#ed-inspector select").value !== "effect:effect") throw new Error("Effect selection failed");
+        if (select(".stage-transport span").textContent !== "60 / 78") throw new Error("Preview seek failed.");
+        select('#ed-map [data-tool="effect"]').click();
+        select("#ed-map .map-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        if (select('#ed-map [data-id="effect"]')?.getAttribute("aria-pressed") !== "true") {
+          throw new Error("Effect placement failed.");
+        }
         select("#ed-undo").click();
-        select("#ed-new").click();
-        while (document.querySelector("#editor").inert && Date.now() < editorDeadline) {
-          await new Promise(resolve => setTimeout(resolve, 25));
+        if (select('#ed-map [data-id="effect"]')) throw new Error("Undo failed.");
+        const pressEnter = selector => select(selector).dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true,
+        }));
+        select('#ed-map [data-tool="part"]').click();
+        pressEnter("#ed-map .map-canvas");
+        select('#ed-map [data-tool="arrow"]').click();
+        pressEnter('#ed-map [data-kind="trigger"]');
+        pressEnter('#ed-map [data-id="part"]');
+        const connection = Boolean(select('#ed-map [data-from="spin"][data-to="part"]'));
+        select("#ed-undo").click();
+        select("#ed-undo").click();
+        select("#assets").click();
+        select("#ed-art .art-folder").click();
+        const assets = !select("#assets-panel").hidden && Boolean(select("#ed-art .art-film button"));
+        select("#ed-art .art-add").click();
+        if (select("#ed-art .art-importer").hidden) throw new Error("Asset import options did not open.");
+        select("#advanced").click();
+        await ready();
+        const advanced = !select("#advanced-panel").hidden && select("#ed-fields input")?.value === "Casino Wheel";
+        select("#chatbot").click();
+        if (select("#chatbot-panel").hidden || select("#ed-name").textContent !== "Casino Wheel") {
+          throw new Error("Tab switch lost the project.");
         }
-        if (select("#ed-name").textContent !== "New item" || select("#ed-build").disabled) {
-          throw new Error(select("#ed-error").textContent || "New project failed.");
-        }
-        select("#ed-close").click();
         const buttons = Array.from(document.querySelectorAll("button"));
         return {
           library: Array.isArray(items) && document.querySelector("#count").textContent === String(items.length),
-          advanced, enabled, reference, editor,
+          advanced, enabled, reference, editor, connection, assets,
           tokens: Boolean(document.querySelector("#composer #token-limit")?.checkValidity()),
           composer: Boolean(document.querySelector("textarea")),
           send: buttons.some(b => /send/i.test(b.textContent + b.title + b.getAttribute("aria-label"))),

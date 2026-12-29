@@ -12,7 +12,7 @@ function png(files, key) {
 }
 
 // Called with a validated project. The library pointer is the only publication step.
-export async function publishPlan({ project, rootDir, library }) {
+export async function publishPlan({ project, rootDir, library, conversation }) {
   const { plan, files, itemId } = project;
   const { name, description, type, quality, charges } = plan.item;
   const handlers = Object.fromEntries(plan.effects.filter(effect => effect.kind === "custom_lua")
@@ -48,7 +48,8 @@ export async function publishPlan({ project, rootDir, library }) {
     const report = await validateItemPackage(temp);
     if (!report.valid) throw new Error(report.truncatedSummary);
     return await library.put({
-      itemId, packageDir: temp, messages: [{ role: "assistant", content: description }],
+      itemId, packageDir: temp, conversationId: conversation?.conversationId,
+      messages: conversation?.messages ?? [{ role: "assistant", content: description }],
       intent: { name, itemType: type, quality, gameplaySummary: description, editorHash: manifest.packageHash },
     });
   } finally {

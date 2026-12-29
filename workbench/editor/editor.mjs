@@ -1,36 +1,33 @@
 import { validateItemPlan } from "../../bridge/item-plan.mjs";
-import { reviseProject } from "../../bridge/plan-revision.mjs";
-import { stripIpcErrorPrefix } from "../app.mjs";
+import { pendingArt, reviseProject } from "../../bridge/plan-revision.mjs";
 import { mountStage } from "./stage.mjs";
 import { mountMap } from "./map.mjs";
 import { mountTimeline } from "./timeline.mjs";
 import { mountInspector } from "./inspector.mjs";
 import { mountArt } from "./art.mjs";
-import { mountSketch } from "./sketch.mjs";
 
-const get = name => document.getElementById("ed-" + name);
-const views = ["design", "art", "sketch", "settings"];
-
-function button(label, onClick) {
-  const node = document.createElement("button");
+function button(doc, label, onClick) {
+  const node = doc.createElement("button");
   node.type = "button";
   node.textContent = label;
   node.onclick = onClick;
   return node;
 }
 
-function itemFields(plan, change) {
+function itemFields(root, plan, change) {
+  const doc = root.ownerDocument;
   const fields = [
-    ["Name", "item", "name"], ["Description", "item", "description"],
+    ["Name · in-game pickup text", "item", "name"], ["Description · in-game pickup text", "item", "description"],
     ["Type", "item", "type", ["active", "passive"]], ["Quality", "item", "quality", [0, 1, 2, 3, 4]],
     ["Charges", "item", "charges", Array.from({ length: 13 }, (_, i) => i)],
     ["Art direction", "style", "description"], ["Palette · comma-separated hex colors", "style", "palette"],
   ];
-  get("fields").replaceChildren(...fields.map(([label, group, key, options]) => {
-    const field = document.createElement("label");
+  root.replaceChildren(...fields.map(([label, group, key, options]) => {
+    const field = doc.createElement("label");
     field.textContent = label;
-    const control = document.createElement(options ? "select" : "input");
-    if (options) for (const option of options) control.add(new Option(option, option));
+    const control = doc.createElement(options ? "select" : "input");
+    if (group === "item" && (key === "name" || key === "description")) control.maxLength = 64;
+    if (options) for (const option of options) control.add(new doc.defaultView.Option(option, option));
     const current = plan[group][key];
     control.value = Array.isArray(current) ? current.join(", ") : current;
     control.onchange = () => {
@@ -44,54 +41,36 @@ function itemFields(plan, change) {
   }));
 }
 
-export async function openEditor({ api, itemId, maxOutputTokens }) {
-  const dialog = document.getElementById("editor");
+export function mountEditor({ doc, api, run, problem, budget, onSaved, onReference, onView, onUpdate, onBuildStart }) {
+  const get = name => doc.getElementById("ed-" + name);
+  const action = (label, click) => button(doc, label, click);
   const request = (action, input = {}) => api.editor({ action, ...input });
-  const [initial, records] = await Promise.all([
-    itemId ? request("open", { itemId }) : request("sample"), request("list"),
-  ]);
   const undo = [], redo = [];
-  let project = initial, saved = itemId ? initial : null, built = null, recent = null;
-  let projects = records, changed = false, busy = false, fresh = false;
-  let selection, sequenceId, view = "design", tick = 0, statuses = {};
-  let stage, map, timeline, inspector, art, sketch;
-  let valid = true;
+  let project = null, saved = null, view = "chatbot", valid = false;
+  let selection, sequenceId, tick = 0, statuses = {};
+  let stage, map, timeline, inspector, art;
   const note = message => { get("note").textContent = message; };
-  const problem = error => { get("error").textContent = stripIpcErrorPrefix(error); };
-  const dirty = () => project !== saved && (saved !== null || undo.length > 0);
-  const leave = () => !dirty() || window.confirm("Discard unsaved project changes?");
-  const unsubscribe = api.onEditorProgress(update => {
+  const unsubscribe = api.onEditorProgress?.(update => {
     statuses[update.id] = update;
     note([update.id, update.status, update.message].filter(Boolean).join(" · "));
     jobs();
   });
 
-  async function run(message, task) {
-    if (busy) return;
-    busy = dialog.inert = true;
-    get("error").textContent = "";
-    note(message);
-    try { await task(); }
-    catch (error) { note("Changes kept"); problem(error); }
-    finally { busy = dialog.inert = false; controls(); }
-  }
-
-  function controls() {
-    get("undo").disabled = !undo.length;
-    get("redo").disabled = !redo.length;
-    get("save").disabled = get("build").disabled = get("draft").disabled = !valid;
-    get("install").disabled = built !== project;
-    get("delete").disabled = !projects.some(entry => entry.itemId === project.itemId);
-    get("message").placeholder = fresh ? "Describe a new item and how it works…" : "Describe a change to this item…";
-    get("draft").textContent = fresh ? "Draft with AI" : "Revise with AI";
-    get("projects").replaceChildren(new Option("Open project…", ""),
-      ...projects.map(entry => new Option(entry.name, entry.itemId)));
-    get("projects").value = projects.some(entry => entry.itemId === project.itemId) ? project.itemId : "";
+  function controls(busy) {
+    get("undo").hidden = get("redo").hidden = !project;
+    get("undo").disabled = busy || !undo.length;
+    get("redo").disabled = busy || !redo.length;
+    get("save").disabled = busy || !valid || saved === project;
+    get("build").disabled = busy || !valid;
+    const pending = project ? pendingArt(project) : [];
+    get("pending").hidden = busy || !pending.length;
+    get("pending").textContent = pending.length
+      ? "Awaiting redraw · " + pending.map(id => id.replaceAll("_", " ")).join(", ") : "";
+    if (project) get("name").textContent = project.plan.item.name;
   }
 
   function remember(next, repaint = true) {
-    get("error").textContent = "";
-    if (Object.keys(next.files).length) fresh = false;
+    problem(null);
     undo.push(project);
     if (undo.length > 30) undo.shift();
     redo.length = 0;
@@ -99,7 +78,7 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     statuses = {};
     note("Unsaved changes");
     if (repaint) paint();
-    else { validate(); controls(); jobs(); }
+    else { validate(); onUpdate(); jobs(); }
   }
   function change(plan, rename) {
     const resized = project.plan.parts.find(part => part.locked &&
@@ -108,7 +87,6 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
       paint();
       return problem("Unlock " + resized.id + " before resizing it.");
     }
-    fresh = false;
     remember(reviseProject(project, plan, rename));
   }
   function history(from, to) {
@@ -116,7 +94,7 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     to.push(project);
     project = from.pop();
     statuses = {};
-    note(dirty() ? "Unsaved changes" : "Draft restored");
+    note(project !== saved ? "Unsaved changes" : "Draft restored");
     paint();
   }
 
@@ -124,8 +102,10 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     const report = validateItemPlan(project.plan);
     valid = report.valid;
     const issues = [...report.errors, ...report.warnings];
-    get("issues").replaceChildren(...issues.map(issue => {
-      const node = button([issue.path, issue.message].filter(Boolean).join(" · "), () => {
+    // Keep non-blocking hints on their boxes, including cues used only as preview markers.
+    get("issues").replaceChildren(...report.errors.map(issue => {
+      const label = issue.nodeId?.replaceAll("_", " ") ?? issue.path;
+      const node = action(label + " · " + issue.message, () => {
         const { parts, effects, sequences } = project.plan;
         const id = issue.nodeId;
         const seq = sequences.find(s => s.id === id || [...s.cues, ...s.decisions].some(n => n.id === id));
@@ -133,11 +113,10 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
         const kind = parts.some(p => p.id === id) ? "part" : effects.some(e => e.id === id) ? "effect"
           : seq?.cues.some(c => c.id === id) ? "cue" : seq?.decisions.some(d => d.id === id) ? "decision" : "trigger";
         selection = { kind, id: id ?? sequenceId };
-        view = "design";
-        paint();
-        get("inspector").scrollIntoView({ block: "nearest" });
+        onView(issue.path.startsWith("item.") || issue.path.startsWith("style.") ? "advanced" : "sequence");
       });
-      node.dataset.status = report.errors.includes(issue) ? "error" : "warning";
+      node.title = issue.path;
+      node.dataset.status = "error";
       return node;
     }));
     return issues;
@@ -145,7 +124,7 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
 
   function jobs() {
     const rows = Object.entries(statuses).map(([id, { status, message }]) => {
-      const row = button([id, status, message, status === "failed" && "Retry"].filter(Boolean).join(" · "), () => generate(id));
+      const row = action([id, status, message, status === "failed" && "Retry"].filter(Boolean).join(" · "), () => generate(id));
       row.disabled = status !== "failed";
       row.dataset.status = status;
       return row;
@@ -153,58 +132,54 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     for (const effect of project.plan.effects.filter(e => e.kind === "custom_lua")) {
       const text = project.files[`handlers/${effect.id}.lua`];
       if (!text) continue;
-      const details = document.createElement("details");
-      const summary = document.createElement("summary");
-      const code = document.createElement("pre");
+      const details = doc.createElement("details");
+      const summary = doc.createElement("summary");
+      const code = doc.createElement("pre");
       summary.textContent = "Handler · " + effect.id;
       code.textContent = text;
-      details.append(summary, code, button("Regenerate handler", () => generate(effect.id)));
+      details.append(summary, code, action("Regenerate handler", () => generate(effect.id)));
       rows.push(details);
     }
     get("jobs").replaceChildren(...rows);
   }
 
   function destroyViews() {
-    for (const panel of [stage, map, timeline, inspector, art, sketch]) panel?.destroy();
-    stage = map = timeline = inspector = art = sketch = null;
-    for (const panel of ["stage", "map", "timeline", "inspector", "art", "sketch"]) get(panel).replaceChildren();
+    for (const panel of [stage, map, timeline, inspector, art]) panel?.destroy();
+    stage = map = timeline = inspector = art = null;
+    for (const panel of ["stage", "map", "timeline", "inspector", "art", "fields"]) get(panel).replaceChildren();
   }
+
   function paint() {
     destroyViews();
-    const { plan } = project;
-    const issues = validate();
-    controls();
-    jobs();
-    for (const name of views) get(name).hidden = name !== view;
-    for (const tab of dialog.querySelectorAll("[data-view]")) tab.setAttribute("aria-pressed", tab.dataset.view === view);
-    get("brief").hidden = view !== "design" && view !== "sketch";
-    if (view === "settings") return itemFields(plan, change);
-    if (view === "sketch") {
-      sketch = mountSketch(get("sketch"), { sketch: project.sketch ?? { shapes: [], connections: [] },
-        onChange: next => remember({ ...project, sketch: next }, false) });
-      return;
-    }
-    if (view === "art") {
+    const issues = project ? validate() : [];
+    onUpdate();
+    get("settings").hidden = !project;
+    get("empty").hidden = Boolean(project);
+    get("switcher").hidden = get("canvas").hidden = !project;
+    if (view === "assets") {
       art = mountArt(get("art"), { project, partId: selection?.kind === "part" ? selection.id : undefined,
         importPng: options => request("import", { options }), onChange: next => remember(next, false),
-        onGenerate: generate, onError: problem });
+        onReference, onGenerate: generate, onError: problem });
+      if (project) jobs();
       return;
     }
-    get("name").textContent = plan.item.name;
+    if (!project) return;
+    const { plan } = project;
+    if (view === "advanced") return itemFields(get("fields"), plan, change);
+    if (view !== "sequence") return;
     const seq = plan.sequences.find(s => s.id === sequenceId) ?? plan.sequences[0];
     sequenceId = seq?.id;
-    selection ??= { kind: "trigger", id: sequenceId };
-    get("sequence").replaceChildren(...plan.sequences.map(s => new Option(s.id + " · " + s.trigger, s.id)));
+    get("sequence").replaceChildren(...plan.sequences.map(s =>
+      new doc.defaultView.Option((s.id + " · " + s.trigger).replaceAll("_", " "), s.id)));
     get("sequence").value = sequenceId ?? "";
     get("add-sequence").disabled = plan.sequences.length >= 4;
     get("remove-sequence").disabled = plan.sequences.length <= 1;
-    showInspector(issues);
     if (!seq) return;
     const options = { plan, sequenceId, images: project.files, issues };
-    map = mountMap(get("map"), { ...options, onSelect, onMove(id, position) {
+    map = mountMap(get("map"), { ...options, selection, onSelect, onChange: change, onAddSequence: addSequence, onMove(id, position) {
       change({ ...plan, layout: { ...plan.layout, [id]: position } });
     } });
-    timeline = mountTimeline(get("timeline"), { ...options, onChange: change, onSeek: t => stage?.seek(t) });
+    showInspector(issues);
     if (!valid) {
       get("stage").textContent = "Fix the highlighted issues to resume playback. " + issues[0].message;
       return;
@@ -212,129 +187,109 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     const at = Math.min(tick, seq.duration);
     stage = mountStage(get("stage"), { ...options, onTick(t, state) {
       tick = t;
-      timeline.setTick(t);
+      timeline?.setTick(t);
       map.highlight(state);
     } });
     stage.seek(at);
   }
 
   function onSelect(kind, id) {
-    selection = { kind, id };
+    selection = kind && id ? { kind, id } : null;
+    get("motion").open = false;
     showInspector(validate());
   }
+
   function showInspector(issues) {
     inspector?.destroy();
+    timeline?.destroy();
     get("inspector").replaceChildren();
+    get("timeline").replaceChildren();
+    get("properties").hidden = !selection;
+    if (!selection) {
+      inspector = timeline = null;
+      return;
+    }
     inspector = mountInspector(get("inspector"), {
       plan: project.plan, sequenceId, selection, issues, onChange: change, onSelect,
     });
     const part = project.plan.parts.find(p => p.id === selection.id);
-    const handler = project.plan.effects.find(e => e.id === selection.id && e.kind === "custom_lua");
-    if (part) get("inspector").append(button("Edit art & frames", () => { view = "art"; paint(); }));
-    if (part || handler) {
-      const make = button(part ? "Generate part" : "Generate handler", () => generate(selection.id));
-      make.disabled = !valid || Boolean(part?.locked);
-      get("inspector").append(make);
+    if (part) get("inspector").append(action("View assets", () => onView("assets")));
+    get("motion").hidden = !part && selection.kind !== "cue";
+    if (!get("motion").hidden) {
+      timeline = mountTimeline(get("timeline"), { plan: project.plan, sequenceId, issues,
+        onChange: change, onSeek: t => stage?.seek(t) });
+      timeline.setTick(tick);
     }
   }
 
-  function reset(next, isSaved, isNew = false) {
+  function reset(next, isSaved = true) {
     undo.length = redo.length = 0;
     project = next;
     saved = isSaved ? next : null;
-    built = selection = sequenceId = null;
-    fresh = isNew;
+    selection = sequenceId = null;
     tick = 0;
+    valid = false;
     statuses = {};
-    view = "design";
-    get("message").value = get("error").textContent = "";
-    note(isSaved ? "Draft opened" : isNew ? "New project" : "Casino example · unsaved");
-    paint();
+    get("motion").open = false;
+    get("issues").replaceChildren();
+    get("jobs").replaceChildren();
+    note(next ? isSaved ? "Draft saved" : "Unsaved draft" : "");
   }
-  async function start(blank) {
-    const next = await request("sample");
-    if (blank) {
-      next.plan.item = { name: "New item", description: "Restore half a heart", type: "active", quality: 1, charges: 4 };
-      next.plan.parts = [];
-      next.plan.sequences = [{ id: "use_item", trigger: "on_use", duration: 30, onInterrupt: "cancel",
-        tracks: [], decisions: [], cues: [{ id: "activate", tick: 0 }], bindings: [{ cue: "activate", effect: "restore" }] }];
-      next.plan.effects = [{ id: "restore", kind: "heal", params: { amount: 1 } }];
-      next.plan.style.description = "Readable pixel art with a dark outline";
-      next.plan.layout = {};
-    }
-    reset(next, false, blank);
+
+  async function save() {
+    if (!valid) throw new Error("Fix the highlighted draft errors before saving or revising.");
+    await request("save", { project });
+    saved = project;
+    note("Draft saved");
+    await onSaved(project.itemId);
   }
 
   async function build(only) {
+    if (!valid) throw new Error("Fix the draft errors before generating.");
     statuses = {};
-    const result = await request("generate", { project, only, maxOutputTokens });
+    onBuildStart();
+    note("Generating…");
+    let result;
+    try {
+      result = await request("generate", { project, only, maxOutputTokens: budget() });
+    } catch (error) {
+      note("Generation failed · draft kept");
+      throw error;
+    }
     remember(result.project, false);
     saved = project;
     statuses = result.statuses;
-    fresh = false;
-    if (result.built) {
-      built = project;
-      recent = project.itemId;
-      changed = true;
-      note("Validated · ready to install with Isaac closed");
-    } else {
+    if (result.built) note("Validated · ready to install with Isaac closed");
+    else {
       const failure = Object.values(statuses).find(job => job.status === "failed");
       if (failure || result.error) problem(result.error || failure.message);
-      note(failure || result.error ? "Draft saved · previous build kept" : "Part saved · generate to rebuild");
+      note(failure || result.error ? "Draft saved · previous build kept" : "Asset saved · generate to rebuild");
     }
-    projects = await request("list");
-    paint();
+    onView("assets");
+    await onSaved(project.itemId);
   }
+
   function generate(id) {
     if (!valid) return problem("Fix the draft errors before generating.");
     if (id && project.plan.parts.some(p => p.id === id)) selection = { kind: "part", id };
-    return run("Generating…", () => build(id));
-  }
-  async function draft() {
-    let picture;
-    if (project.sketch?.shapes.length) {
-      const canvas = sketch ?? mountSketch(get("sketch"), { sketch: project.sketch, onChange() {} });
-      try { picture = await canvas.picture(); }
-      finally { if (!sketch) canvas.destroy(); }
-    }
-    const next = await request("draft", { project, message: get("message").value, picture, fresh, maxOutputTokens });
-    fresh = false;
-    sequenceId = selection = null;
-    tick = 0;
-    view = "design";
-    get("message").value = "";
-    remember(next);
-    note("Review the draft before generating");
-    if (get("auto").checked) await build();
+    return run(() => build(id));
   }
 
-  for (const tab of dialog.querySelectorAll("[data-view]")) tab.onclick = () => { view = tab.dataset.view; paint(); };
+  get("dismiss").onclick = () => { selection = null; paint(); };
   get("undo").onclick = () => history(undo, redo);
   get("arrange").onclick = () => change({ ...project.plan, layout: {} });
   get("redo").onclick = () => history(redo, undo);
-  get("save").onclick = () => run("Saving…", async () => {
-    await request("save", { project });
-    saved = project;
-    projects = await request("list");
-    note("Draft saved");
-  });
+  get("save").onclick = () => run(save);
   get("build").onclick = () => generate();
-  get("install").onclick = () => run("Installing…", async () => {
-    const { message } = await api.syncItem(project.itemId);
-    changed = true;
-    note(message);
-  });
-  get("brief").onsubmit = event => {
-    event.preventDefault();
-    run("Drafting…", draft);
-  };
   get("sequence").onchange = event => {
     sequenceId = event.target.value;
     selection = null;
     tick = 0;
     paint();
   };
-  get("add-sequence").onclick = () => {
+  get("add-sequence").onclick = addSequence;
+  function addSequence() {
+    if (project.plan.sequences.length >= 4) return problem("An item supports up to four sequences.");
     const plan = structuredClone(project.plan);
     const ids = new Set([...plan.parts, ...plan.effects, ...plan.sequences,
       ...plan.sequences.flatMap(s => [...s.cues, ...s.decisions, ...s.decisions.flatMap(d => d.outcomes)])]
@@ -347,7 +302,7 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     selection = null;
     tick = 0;
     change(plan);
-  };
+  }
   get("remove-sequence").onclick = () => {
     const plan = structuredClone(project.plan);
     const seq = plan.sequences.find(s => s.id === sequenceId);
@@ -362,34 +317,12 @@ export async function openEditor({ api, itemId, maxOutputTokens }) {
     tick = 0;
     change(plan);
   };
-  get("projects").onchange = event => {
-    const id = event.target.value;
-    if (!id || !leave()) return controls();
-    run("Opening…", async () => reset(await request("open", { itemId: id }), true));
+
+  return {
+    reset, controls, save, build,
+    show(name) { view = name; paint(); },
+    get dirty() { return project !== saved; },
+    get plan() { return project?.plan; },
+    destroy() { unsubscribe?.(); destroyViews(); },
   };
-  get("new").onclick = () => { if (leave()) run("Starting…", () => start(true)); };
-  get("example").onclick = () => { if (leave()) run("Loading…", () => start(false)); };
-  get("delete").onclick = () => {
-    if (!window.confirm("Delete this project, history and package, and remove the item from the mod if installed?")) return;
-    run("Removing…", async () => {
-      await request("delete", { itemId: project.itemId });
-      changed = true;
-      if (recent === project.itemId) recent = null;
-      projects = await request("list");
-      await start(true);
-    });
-  };
-  const close = () => { if (!busy && leave()) dialog.close(); };
-  get("close").onclick = close;
-  dialog.oncancel = event => { event.preventDefault(); close(); };
-  dialog.showModal();
-  try {
-    reset(initial, Boolean(itemId));
-    await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
-    return { selected: recent, changed };
-  } finally {
-    unsubscribe();
-    destroyViews();
-    if (dialog.open) dialog.close();
-  }
 }

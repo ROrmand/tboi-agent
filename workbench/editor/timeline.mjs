@@ -95,7 +95,7 @@ export function mountTimeline(root, { plan, sequenceId, onChange, onSeek, issues
   }
   element(panel, "p", "Drag a clip or cue to move it. Pull either end to trim. Use ← / → for one tick, Shift for ten.");
   const cues = group(panel, "Cues");
-  if (!seq.cues.length) element(cues, "p", "Add a cue in the inspector.");
+  if (!seq.cues.length) element(cues, "p", "Place a cue on the canvas.");
   for (const cue of seq.cues) {
     const line = element(cues, "div", undefined, "edit-strip");
     if (cue.event) {
@@ -242,7 +242,7 @@ export function mountTimeline(root, { plan, sequenceId, onChange, onSeek, issues
     }), keys.length >= end - track.start);
     button(actions, "Remove track", () => commit(() => seq.tracks.splice(index, 1))).className = "edit-delete";
   }
-  if (!parts.length) element(panel, "p", "Add a part in the inspector to create a track.");
+  if (!parts.length) element(panel, "p", "Draw an arrow from the trigger to a part to start its animation.");
   button(panel, "+ Track", () => commit(() => {
     const part = parts.find(p => !seq.tracks.some(t => t.part === p.id)) ?? parts[0];
     seq.tracks.push({ part: part.id, clip: part.clips[0].id, start: 0 });

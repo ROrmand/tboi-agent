@@ -1,8 +1,11 @@
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import sharp from "sharp";
-import { assertValidItemId, ITEM_ID_PATTERN } from "./item-package.mjs";
+import { assertValidItemId, computeBufferHash, ITEM_ID_PATTERN } from "./item-package.mjs";
+import { checkConversationId } from "./item-conversations.mjs";
 import { assertItemPlan } from "./item-plan.mjs";
 import { validateHandler } from "./plan-handlers.mjs";
 import { assertSketch } from "./plan-sketch.mjs";
@@ -169,8 +172,27 @@ async function load(dir, itemId) {
   return assertProject(project);
 }
 
-async function stage(dir, project, previous) {
+// Keep the chat link and successful build receipt private to the store. Neither
+// can be supplied by the renderer as part of an editable project or undo state.
+async function chatId(dir) {
+  const file = path.join(dir, "conversation.json");
+  if (!await info(file)) return;
+  const id = JSON.parse(await read(file, 128));
+  checkConversationId(id);
+  return id;
+}
+
+function planHash(plan) {
+  return computeBufferHash(json(plan));
+}
+
+async function stage(dir, project, previous, conversationId) {
   const { plan, files, hashes, sketch } = project;
+  if (previous) conversationId ??= await chatId(previous);
+  if (conversationId) {
+    checkConversationId(conversationId);
+    await writeFile(path.join(dir, "conversation.json"), json(conversationId));
+  }
   await writeFile(path.join(dir, "plan.json"), json(plan));
   await writeFile(path.join(dir, "hashes.json"), json(hashes));
   if (sketch !== undefined) await writeFile(path.join(dir, "sketch.json"), json(sketch));
@@ -182,7 +204,12 @@ async function stage(dir, project, previous) {
   const history = path.join(dir, "history");
   await mkdir(history);
   if (!previous) return;
-  await writeFile(path.join(history, "1.json"), JSON.stringify(await load(previous, project.itemId)));
+  const before = await load(previous, project.itemId);
+  await writeFile(path.join(history, "1.json"), JSON.stringify(before));
+  const receipt = path.join(previous, "build.json");
+  if (await info(receipt) && isDeepStrictEqual(before, project)) {
+    await writeFile(path.join(dir, "build.json"), await read(receipt, 512));
+  }
   const old = path.join(previous, "history");
   if (!await directory(old)) return;
   for (let i = 1; i < HISTORY; i++) {
@@ -226,12 +253,12 @@ export function createItemProjects({ rootDir }) {
     return { dir, backup, exists };
   }
 
-  async function put(project) {
+  async function put(project, conversationId) {
     await assertProject(project);
     const { dir, backup, exists } = await locate(project.itemId);
     const temp = await mkdtemp(path.join(root, ".new-"));
     try {
-      await stage(temp, project, exists ? dir : null);
+      await stage(temp, project, exists ? dir : null, conversationId);
       if (exists) await rename(dir, backup);
       try {
         await rename(temp, dir);
@@ -261,9 +288,34 @@ export function createItemProjects({ rootDir }) {
       const { dir, exists } = await locate(id);
       return exists ? load(dir, id) : null;
     }),
-    async put(project) {
+    describe: id => run(async () => {
+      const { dir, exists } = await locate(id);
+      if (!exists) return null;
+      const plan = await readPlan(dir);
+      const file = path.join(dir, "build.json");
+      const build = await info(file) && JSON.parse(await read(file, 512));
+      return { plan, conversationId: await chatId(dir),
+        buildHash: build && build.planHash === planHash(plan) ? build.packageHash : null };
+    }),
+    clearBuild: id => run(async () => {
+      const { dir, exists } = await locate(id);
+      if (exists) await rm(path.join(dir, "build.json"), { force: true });
+    }),
+    recordBuild: ({ itemId, plan }, packageHash) => run(async () => {
+      const { dir, exists } = await locate(itemId);
+      if (!exists) throw new Error("Project no longer exists.");
+      if (!/^[a-f0-9]{64}$/.test(packageHash)) throw new Error("Invalid package hash.");
+      const temp = path.join(dir, randomUUID() + ".tmp");
+      try {
+        await writeFile(temp, json({ planHash: planHash(plan), packageHash }), { flag: "wx" });
+        await rename(temp, path.join(dir, "build.json"));
+      } finally {
+        await rm(temp, { force: true });
+      }
+    }),
+    async put(project, { conversationId } = {}) {
       const input = structuredClone(project);
-      return run(() => put(input));
+      return run(() => put(input, conversationId));
     },
     remove: id => run(async () => {
       const { dir, exists } = await locate(id);

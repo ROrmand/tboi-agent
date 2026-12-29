@@ -99,6 +99,27 @@ test("validates the whole project before replacing a good draft", async t => {
   assert.deepEqual(await store.get(itemId), original);
 });
 
+test("project metadata stays outside editable snapshots and detects a changed plan on disk", async t => {
+  const { store, dir, rootDir } = await fixture(t);
+  const project = draft();
+  const conversationId = "item-" + itemId;
+  await store.put(project, { conversationId });
+  await store.recordBuild(project, hash);
+  const reopened = createItemProjects({ rootDir });
+  assert.deepEqual(await reopened.describe(itemId), { plan: project.plan, conversationId, buildHash: hash });
+  await reopened.put(project);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "history/1.json"))), project);
+  assert.equal((await reopened.describe(itemId)).buildHash, hash);
+  const edited = draft("Changed");
+  await writeFile(path.join(dir, "plan.json"), JSON.stringify(edited.plan));
+  assert.deepEqual(await reopened.describe(itemId), { plan: edited.plan, conversationId, buildHash: null });
+  await reopened.clearBuild(itemId);
+  await reopened.recordBuild(edited, hash);
+  edited.files["sources/ball.png"] = await png(16);
+  await reopened.put(edited);
+  assert.deepEqual(await reopened.describe(itemId), { plan: edited.plan, conversationId, buildHash: null });
+});
+
 test("queues concurrent saves, captures inputs and retains exactly five previous revisions", async t => {
   const { store, rootDir, dir } = await fixture(t);
   const other = createItemProjects({ rootDir });

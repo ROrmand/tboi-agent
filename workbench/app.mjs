@@ -1,5 +1,6 @@
 ﻿import { DEFAULT_GENERATION_TOKENS, MIN_GENERATION_TOKENS, MAX_GENERATION_TOKENS,
   validGenerationBudget } from "../bridge/generation-budget.mjs";
+import { mountEditor } from "./editor/editor.mjs";
 
 export function stripIpcErrorPrefix(error, fallback = "Unexpected workbench error.") {
   const raw =
@@ -201,7 +202,8 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   compact = window.matchMedia("(max-width: 740px)"), confirmAction = window.confirm.bind(window) } = {}) {
   const get = id => doc.getElementById(id);
   const message = get("message");
-  const drawer = get("drawer");
+  const tabs = ["chatbot", "sequence", "assets", "advanced"];
+  let view = "chatbot";
   const limit = get("token-limit");
   const storageKey = "workbench.generationTokens";
   let maxOutputTokens = DEFAULT_GENERATION_TOKENS;
@@ -231,6 +233,106 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   const activities = new Map();
   let sending = null;
   const conversation = get("thread");
+
+  const problem = error => { get("error").textContent = error == null ? "" : stripIpcErrorPrefix(error); };
+  const editor = mountEditor({
+    doc, api, run, problem, budget: () => maxOutputTokens, onUpdate: controls, onView: show,
+    onBuildStart() {
+      // The backend withdraws the build receipt even if generation later throws.
+      if (current?.editorProject) current.buildCurrent = false;
+    },
+    onReference(url) {
+      if (references.length >= 4) throw new Error("Attach up to 4 pictures per message.");
+      references.push(url);
+      showPictures();
+      show("chatbot");
+      message.focus();
+    },
+    async onSaved(id) {
+      const record = await api.openItem(id);
+      if (draftKey(record) !== draftKey(current)) {
+        drafts.set(draftKey(record), { text: message.value, references });
+      }
+      updateRecord(record);
+      select(record);
+      if (view === "advanced") packageInfo();
+    },
+  });
+
+  function leave() {
+    return !editor.dirty || confirmAction("Discard unsaved changes to this item?");
+  }
+
+  function updateRecord(record) {
+    if (record.itemId) records = [record, ...records.filter(item => item.itemId !== record.itemId)];
+  }
+
+  async function open(record, follow = true) {
+    const project = record?.editorProject ? await api.editor({ action: "open", itemId: record.itemId }) : null;
+    editor.reset(project);
+    show("chatbot", false);
+    select(record, follow);
+    if (record?.buildCurrent) get("ed-note").textContent = "Validated build";
+  }
+
+  function packageInfo() {
+    get("package-name").textContent = current?.name || "Package";
+    get("package-path").textContent = current?.packageDir || "Generate assets to build a package for inspection.";
+    get("result").textContent = "";
+    get("details").replaceChildren();
+  }
+
+  function show(name, redraw = true) {
+    view = name;
+    for (const id of tabs) {
+      get(id).setAttribute("aria-pressed", id === view);
+      get(id + "-panel").hidden = id !== view;
+    }
+    if (compact.matches) showLibrary(false);
+    if (view !== "chatbot") stopSequence?.();
+    if (view === "sequence") {
+      const legacy = current?.itemId && !current.editorProject;
+      get("ed-hint").textContent = legacy
+        ? "Ask Chatbot to revise this older item to create an editable draft. The original package will stay in your library."
+        : "Describe your item in Chatbot or start with a trigger and draw the steps yourself.";
+      get("ed-start").hidden = Boolean(legacy);
+    }
+    if (view === "assets") {
+      const legacy = get("legacy-assets");
+      legacy.replaceChildren();
+      if (current && !current.editorProject) appendPreviews(legacy, [
+        { id: "icon", dataUrl: current.iconDataUrl }, { id: "tear", dataUrl: current.tearDataUrl },
+        ...(current.effectPreviews ?? []),
+      ]);
+    }
+    editor.show(view);
+    if (view === "chatbot" && redraw) thread();
+    if (view === "advanced") {
+      packageInfo();
+      return run(status);
+    }
+  }
+
+  function start(blank) {
+    return run(async () => {
+      if (!leave()) return;
+      const project = await api.editor({ action: "sample" });
+      if (blank) {
+        project.plan = {
+          schemaVersion: 1,
+          item: { name: "New item", description: "A new effect", type: "active", quality: 1, charges: 4 },
+          style: { ...project.plan.style, description: "Readable pixel art with a dark outline" },
+          parts: [], effects: [], layout: {},
+          sequences: [{ id: "use_item", trigger: "on_use", duration: 60, onInterrupt: "cancel",
+            tracks: [], decisions: [], cues: [], bindings: [] }],
+        };
+      }
+      editor.reset(project, false);
+      const { item } = project.plan;
+      select({ ...item, itemType: item.type, itemId: project.itemId, editorProject: true, unsaved: true, messages: [] });
+      show("sequence");
+    });
+  }
 
   function following() {
     return conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 40;
@@ -343,8 +445,9 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     copy.appendChild(element("strong", record.name));
     copy.appendChild(element("span", record.description, "effect"));
     const meta = [`Quality ${record.quality ?? "?"}`, record.itemType];
+    if (record.editorProject && !record.buildCurrent) meta.push("Draft");
     if (row) meta.push(timeLabel(record.updatedAt));
-    else meta.push(record.installed ? "Installed" : record.previouslyInstalled ? "Earlier version installed" : "Not installed");
+    else if (record.packageDir) meta.push(record.installed ? "Installed" : record.previouslyInstalled ? "Earlier version installed" : "Not installed");
     copy.appendChild(element("small", meta.filter(Boolean).join(" · ")));
     if (!row) {
       appendPreviews(copy, [{ id: "tear", dataUrl: record.tearDataUrl }], true);
@@ -355,8 +458,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       node.title = [record.name, record.description, record.updatedAt].join("\n");
       node.setAttribute("aria-current", record.itemId === current?.itemId);
       node.addEventListener("click", () => run(async () => {
-        const opened = await api.openItem(record.itemId);
-        select(opened);
+        if (leave()) await open(await api.openItem(record.itemId));
       }));
     }
     return node;
@@ -428,12 +530,20 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     get("package-actions").hidden = get("card").hidden = !current?.itemId || Boolean(pending);
     stopSequence?.();
     stopSequence = null;
-    get("card").replaceChildren(...(current?.itemId ? [itemView(current, false)] : []));
+    const item = editor.plan?.item;
+    const card = item && editor.dirty ? { ...current, ...item, itemType: item.type, buildCurrent: false } : current;
+    get("card").replaceChildren(...(card?.itemId ? [itemView(card, false)] : []));
     if (current?.itemId && !pending) appendStoryboard(get("card"), current);
-    if (follow) conversation.scrollTop = conversation.scrollHeight;
+    if (follow) {
+      conversation.scrollTop = conversation.scrollHeight;
+      if (!pending && current?.editorProject) {
+        get("messages").lastElementChild?.scrollIntoView({ block: "nearest" });
+      }
+    }
   }
 
   function select(record, follow = true) {
+    if (draftKey(record) !== draftKey(current)) get("generate-art").checked = false;
     if (!sending && (!record || draftKey(record) !== draftKey(current))) activities.clear();
     drafts.set(draftKey(current), { text: message.value, references });
     current = record;
@@ -457,20 +567,30 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
   }
 
   function controls() {
+    editor.controls(busy);
+    if (!editor.plan) get("ed-name").textContent = current?.name || "New item";
+    const canInstall = current?.packageDir && !editor.dirty && (!current.editorProject || current.buildCurrent);
+    for (const id of ["install", "card-install", "sync"]) get(id).disabled = busy || !canInstall;
+    for (const id of tabs) {
+      get(id).disabled = busy;
+      if (id !== "chatbot") get(id + "-panel").inert = busy;
+    }
+    get("ed-issues").inert = busy;
     message.disabled = busy;
     limit.disabled = busy;
+    get("generate-art").disabled = busy;
     get("attach").disabled = busy || references.length >= 4;
     get("references").inert = busy;
     get("retry-draft").hidden = !current?.draftIntent && !current?.lastError && !(current?.failed && current.turnKind === "generate");
     get("retry-draft").disabled = busy;
     get("send").disabled = busy || !message.value.trim();
-    for (const id of ["new-item", "advanced", "example", "retry", "items", "open-editor"]) get(id).inert = busy;
-    for (const id of ["inspect", "validate", "reload", "sync"]) {
+    for (const id of ["new-item", "example", "retry", "items"]) get(id).inert = busy;
+    for (const id of ["inspect", "validate", "reload"]) {
       get(id).disabled = busy || !current?.packageDir;
     }
     for (const id of ["refresh", "log", "launch"]) get(id).disabled = busy;
     get("package-actions").inert = busy;
-    get("delete").hidden = !current?.itemId;
+    get("delete").hidden = !current?.itemId || current.unsaved;
     get("delete").disabled = busy;
   }
 
@@ -478,15 +598,15 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     if (busy) return;
     busy = true;
     controls();
-    get("error").textContent = get("tool-error").textContent = "";
+    problem(null);
     try {
       await action();
     } catch (error) {
-      get(drawer.open ? "tool-error" : "error").textContent = stripIpcErrorPrefix(error);
+      problem(error);
     } finally {
       busy = false;
       controls();
-      if (!drawer.open && (get("library").hidden || !compact.matches)) message.focus();
+      if (view === "chatbot" && (get("library").hidden || !compact.matches)) message.focus();
     }
   }
 
@@ -498,7 +618,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
         library();
         let id;
         try { id = doc.defaultView?.localStorage?.getItem(conversationKey); } catch { /* Optional. */ }
-        if (!current && id) select(await api.resumeConversation(id));
+        if (!current && id) await open(await api.resumeConversation(id));
       } catch (error) {
         get("retry").hidden = false;
         throw error;
@@ -506,18 +626,13 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     });
   }
   get("retry").addEventListener("click", load);
-  get("open-editor").addEventListener("click", () => run(async () => {
-    const { openEditor } = await import("./editor/editor.mjs");
-    const { selected, changed } = await openEditor({
-      api, maxOutputTokens, itemId: current?.intent?.editorHash ? current.itemId : null,
-    });
-    if (!changed) return;
-    records = await api.listItems();
-    if (selected) select(await api.openItem(selected));
-    else if (current?.itemId && !records.some(item => item.itemId === current.itemId)) select(null);
-    else library();
-  }));
-  get("new-item").addEventListener("click", () => run(() => select(null)));
+  for (const id of tabs) get(id).addEventListener("click", () => show(id));
+  get("review").addEventListener("click", () => show("sequence"));
+  get("show-assets").addEventListener("click", () => show("assets"));
+  get("ed-describe").addEventListener("click", () => { show("chatbot"); message.focus(); });
+  get("new-item").addEventListener("click", () => run(() => { if (leave()) return open(null); }));
+  get("ed-start").addEventListener("click", () => start(true));
+  get("ed-example").addEventListener("click", () => start(false));
   get("example").addEventListener("click", () => {
     message.value = "Make a red potion that gives me a damage boost.";
     controls();
@@ -603,20 +718,14 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     const text = message.value.trim();
     if (text) return send(text);
   });
-  for (const [id, text] of Object.entries({
-    install: "Install package", design: "Explain design", artwork: "Show artwork", animations: "Show animations",
-  })) {
-    get(id).addEventListener("click", () => {
-      if (current?.itemId) return send(text, true);
-    });
-  }
-
   get("retry-draft").addEventListener("click", () => send("Retry", true));
 
   function send(text, shortcut = false) {
     return run(async () => {
       saveLimit();
+      if (editor.dirty) await editor.save();
       const pictures = shortcut ? [] : references;
+      const generateArt = !shortcut && get("generate-art").checked;
       const length = current?.messages?.length ?? 0;
       activities.delete(length);
       sending = startActivity(length + 1);
@@ -639,12 +748,16 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
         ? record.messages.length - 1 : record.messages.length;
       sending.finish(record.failed, replyIndex);
       if (!shortcut) {
+        get("generate-art").checked = false;
         message.value = "";
         references = [];
       }
-      if (record.itemId) records = [record, ...records.filter(item => item.itemId !== record.itemId)];
+      updateRecord(record);
       try {
-        select(record, follow);
+        if (record.editorProject && (record.itemId !== current?.itemId || (!record.failed && record.turnKind === "generate"))) {
+          await open(record, follow);
+          if (generateArt && !record.failed && record.turnKind === "generate") await editor.build();
+        } else select(record, follow);
       } finally {
         sending = null;
       }
@@ -670,15 +783,12 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
       return row;
     }), element("small", errors.join(" ") || checkedAtLabel));
   }
-  get("advanced").addEventListener("click", () => run(async () => {
-    get("package-name").textContent = current?.name || "Package";
-    get("package-path").textContent = current?.packageDir || "Select an item with a package to inspect it.";
-    get("result").textContent = "";
-    get("details").replaceChildren();
-    drawer.showModal();
-    await status();
-  }));
-  get("close").addEventListener("click", () => drawer.close());
+  for (const id of ["install", "card-install"]) {
+    get(id).addEventListener("click", () => run(async () => {
+      const result = await tools.sync();
+      get("ed-note").textContent = result.message;
+    }));
+  }
   get("refresh").addEventListener("click", () => run(status));
   const tools = {
     inspect: dir => api.inspectPackage(dir),
@@ -686,7 +796,7 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     reload: dir => api.getReloadGuidance(dir),
     sync: async () => {
       const { record, message } = await api.syncItem(current.itemId);
-      records = [record, ...records.filter(item => item.itemId !== record.itemId)];
+      updateRecord(record);
       select(record);
       get("package-path").textContent = record.packageDir;
       return { message };
@@ -719,12 +829,21 @@ export function mountWorkbench({ doc = document, api = window.workbenchApi,
     const id = current.itemId;
     await api.deleteItem(id);
     records = records.filter(record => record.itemId !== id);
-    drawer.close();
-    select(null);
+    await open(null);
     drafts.delete(key);
   }));
 
-  return { ready: load(), destroy() { stopSequence?.(); unsubscribe?.(); unsubscribeArt?.(); } };
+  function beforeUnload(event) {
+    if (editor.dirty && !leave()) event.preventDefault();
+  }
+  doc.defaultView?.addEventListener?.("beforeunload", beforeUnload);
+  return { ready: load(), destroy() {
+    doc.defaultView?.removeEventListener?.("beforeunload", beforeUnload);
+    editor.destroy();
+    stopSequence?.();
+    unsubscribe?.();
+    unsubscribeArt?.();
+  } };
 }
 
 if (typeof window !== "undefined") {

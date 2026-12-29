@@ -72,6 +72,11 @@
   background: #ffebd2;
   font-weight: 600;
 }
+.edit-inspector .edit-error:empty { display: none }
+.edit-inspector > fieldset { border: 0; background: transparent; padding: 0 }
+.edit-inspector legend { padding: 0; margin-bottom: 5px }
+.edit-inspector > details { border-top: 1px dashed var(--edit-line); padding-top: 4px }
+.edit-inspector > .edit-delete { justify-self: start; background: transparent; box-shadow: none }
 .edit-timeline .edit-time { align-self: center; font-weight: 700; font-variant-numeric: tabular-nums }
 .edit-timeline .edit-key { padding-top: 8px; border-top: 1px dashed var(--edit-line) }
 .edit-timeline .edit-strip {

@@ -4,8 +4,30 @@ export function resumesDraft(message) {
   return /^(?:(?:can|could|would) you )?(?:please )?(?:retry|try again|finish|finalize)(?: (?:it|(?:(?:this|the|my) )?(?:item )?draft|(?:this|the) item))?(?:,? please)?[.!?]*$/i.test(message.trim());
 }
 
+// Resolve visual requests against actual part IDs. Preview and installation
+// commands still go through classifyTurn and never enter the edit path.
+export function artTargets(message, parts) {
+  const command = message.toLowerCase().trim().replace(/[_\s-]+/g, " ")
+    .replace(/^(?:please )?(?:(?:can|could|would) (?:we|you) |let'?s |i (?:want|would like) to )?(?:please )?/, "");
+  const visualVerb = /^(?:polish|redraw|redesign|recolor|repaint|regenerate|reroll|restyle|illustrate|draw)\b/.test(command);
+  if (!visualVerb && !/^(?:make|simplify|improve|change|update|refine|fix|add|give|remove|generate)\b/.test(command)) return [];
+  if (/\b(?:gives?|grants?|awards?|pays?|drops?)\s+(?:me |the player )?(?:\d+|one|two|three|more|fewer|extra)\b/.test(command)) return [];
+  if (/\b(?:install|sync|uninstall|trigger|damage|charges?|duration|cooldown|odds|chance|ticks?|heals?|faster|slower|effects?|mechanics?|gameplay)\b/.test(command)) return [];
+  const art = /\b(?:art|artwork|assets?|sprites?|images?|icons?|pictures?|palette|visuals?|graphics|colors?|colours?)\b/.test(command);
+  const appearance = /\b(?:detail(?:ed|s)?|simpler?|simplify|round(?:er)?|circular|outline|shading|contrast|brighter|darker|lighter|gold(?:en)?|silver|red|blue|green|yellow|purple|pink|black|white)\b/.test(command);
+  if (!visualVerb && !art && !appearance) return [];
+  const named = parts.filter(part => new RegExp("\\b" + part.id.replaceAll("_", " ") + "\\b").test(command))
+    .map(part => part.id);
+  const icon = /\bicons?\b/.test(command);
+  if (icon && !/\band\b/.test(command)) return ["icon"];
+  if (icon) named.unshift("icon");
+  if (named.length && !/\b(?:all|every)\b.*\b(?:art|assets?|sprites?|images?|parts?)\b/.test(command)) return named;
+  if (!art && !/^(?:make|recolor|restyle) it\b/.test(command)) return [];
+  return ["icon", ...parts.map(part => part.id)];
+}
+
 // Only a whole, affirmative command can select the operation that writes the mod.
-export function classifyTurn(message) {
+export function classifyTurn(message, parts) {
   const text = message.trim().toLowerCase().replace(/\s+/g, " ");
   const command = text.replace(/^(?:yes[, ]+)?(?:please )?(?:(?:can|could|would) you (?:please )?)?/, "")
     .replace(/(?:,? please)?[.!?]*$/, "");
@@ -18,6 +40,7 @@ export function classifyTurn(message) {
   const preview = command.replace(/^(?:(?:show(?: me)?|let me see|preview|play|can i see|i want to see) )?(?:(?:my|the|its|generated|current|item) )*/, "");
   if (/^(?:art|artwork|sprites?|icons?|images?|pictures?)$/.test(preview)) return "artwork";
   if (/^(?:animations?|frames?|animation frames?|motion)$/.test(preview)) return "animations";
+  if (parts && artTargets(message, parts).length) return "generate";
   if (/^(?:explain|describe|tell me about|walk me through|how (?:does|did)|what (?:does|is|are)|why (?:does|is|did))\b/.test(command)
     || /^(?:design|design notes|details)$/.test(command)) return "design";
   if (/^(?:give me|come up with|suggest|list|brainstorm|share)\b.*\b(?:ideas?|options?|suggestions?|examples?)\b/.test(command)

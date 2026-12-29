@@ -103,7 +103,63 @@ const ids = list => list.map(node => node.id);
 const outcomes = seq => seq.decisions.flatMap(decision => decision.outcomes);
 const clip = id => ({ id, loop: false, frames: [{ ref: 0, delay: 2 }] });
 
-function freshId(prefix, taken) {
+export function nodeIds(plan) {
+  return ids([...plan.parts, ...plan.effects, ...plan.sequences,
+    ...plan.sequences.flatMap(s => [...s.cues, ...s.decisions, ...outcomes(s)])]);
+}
+
+export function canAttach(parts, parent, child) {
+  const seen = new Set([child]);
+  for (let id = parent; id; id = parts.find(p => p.id === id)?.parent) {
+    if (seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
+function removeOutcome(parts, seq, id) {
+  seq.bindings = seq.bindings.filter(b => b.outcome !== id);
+  for (const part of parts) {
+    if (!part.slots) continue;
+    delete part.slots[id];
+    if (!Object.keys(part.slots).length) delete part.slots;
+  }
+}
+
+// Never silently discard an effect (including its custom handler) with its last binding.
+function orphanedEffect(plan, removed) {
+  const keep = plan.sequences.flatMap(s => s.bindings).filter(b => !removed.includes(b));
+  const unbound = removed.find(b => b.effect && !keep.some(k => k.effect === b.effect));
+  if (unbound) return `Connect ${unbound.effect} to another cue or remove that effect first.`;
+}
+
+export function deleteNode(plan, seq, kind, id) {
+  const { parts, sequences } = plan;
+  const list = { part: parts, effect: plan.effects, cue: seq.cues, decision: seq.decisions }[kind];
+  const node = list?.find(n => n.id === id);
+  if (!node) return "Use the sequence controls to remove a trigger.";
+  if (kind === "cue" || kind === "decision") {
+    const removed = seq.bindings.filter(b => b.cue === id || node.outcomes?.some(o => o.id === b.outcome));
+    const error = orphanedEffect(plan, removed);
+    if (error) return error;
+  }
+  list.splice(list.indexOf(node), 1);
+  delete plan.layout[id];
+  for (const outcome of node.outcomes ?? []) removeOutcome(parts, seq, outcome.id);
+  for (const part of parts) {
+    if (part.parent !== id) continue;
+    part.role = "overlay";
+    delete part.parent;
+    for (const s of sequences) for (const t of s.tracks) if (t.part === part.id) delete t.orbit;
+  }
+  for (const s of sequences) {
+    s.bindings = s.bindings.filter(b => b[kind] !== id);
+    s.tracks = s.tracks.filter(t => t.part !== id);
+    for (const track of s.tracks) if (track.target === id) delete track.target;
+  }
+}
+
+export function freshId(prefix, taken) {
   let id = prefix;
   for (let i = 2; taken.includes(id); i++) id = `${prefix}_${i}`;
   return id;
@@ -122,35 +178,10 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
   const selected = nodes[selection?.kind]?.find(n => n.id === selection.id);
   const kind = selected ? selection.kind : "trigger";
   const node = selected ?? seq;
-  const taken = ids([...parts, ...blocks, ...sequences,
-    ...sequences.flatMap(s => [...s.cues, ...s.decisions, ...outcomes(s)])]);
+  const taken = nodeIds(draft);
   const nextId = prefix => freshId(prefix, taken);
-  const options = Object.entries(nodes).flatMap(([type, items]) =>
-    items.map(n => [`${type}:${n.id}`, `${type} · ${n.id}`]));
-  field(panel, "Selected node", `${kind}:${node.id}`, value => onSelect(...value.split(":")), { options });
-  const add = row(panel);
-  const newCue = () => ({ id: nextId("cue"), tick: 0 });
-  function create(type, item) {
-    commit(() => {
-      nodes[type].push(item);
-      if (type === "effect") {
-        if (!seq.cues.length) seq.cues.push(newCue());
-        seq.bindings.push({ cue: kind === "cue" ? node.id : seq.cues[0].id, effect: item.id });
-      }
-    });
-    onSelect(type, item.id);
-  }
-  button(add, "+ Part", () => create("part", {
-    id: nextId("part"), role: "overlay", size: [32, 32], pivot: [16, 16], description: "New part",
-    source: "placeholder", locked: false, clips: [clip("idle")],
-  }), parts.length >= 8);
-  button(add, "+ Cue", () => create("cue", newCue()), seq.cues.length >= 16);
-  button(add, "+ Decision", () => create("decision", { id: nextId("decision"), outcomes: [
-    { id: nextId("heads"), weight: 50 }, { id: nextId("tails"), weight: 50 },
-  ] }));
-  button(add, "+ Effect", () => create("effect", {
-    id: nextId("effect"), kind: "heal", params: { ...effects.heal },
-  }), blocks.length >= 16);
+  const feedback = element(panel, "div", "", "edit-error");
+  feedback.setAttribute("role", "status");
   messages(panel, issues.filter(issue => issue.nodeId === node.id));
 
   function identifier(parent, item, used, rename) {
@@ -158,6 +189,7 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
       if (value === item.id) return;
       if (!/^[a-z][a-z0-9_]{0,31}$/.test(value) || used.includes(value) ||
           /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|constructor|prototype)$/.test(value) ||
+          (node.kind === "custom_lua" && value === "icon") ||
           (item === node && kind === "part" && (value === "icon" || value.includes("save")))) {
         input.setCustomValidity("Use a unique, non-reserved lowercase ID of 1–32 letters, digits or underscores, starting with a letter.");
         input.reportValidity();
@@ -165,11 +197,11 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
       }
       const move = kind !== "part" ? undefined : item === node
         ? { from: item.id, part: value } : { from: item.id, part: node.id, clip: value };
+      if (item === node) onSelect(kind, value);
       commit(() => {
         rename(item.id, value);
         item.id = value;
       }, move);
-      if (item === node) onSelect(kind, value);
     });
     input.addEventListener("input", () => input.setCustomValidity(""));
   }
@@ -187,39 +219,19 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
       for (const binding of s.bindings) if (binding[kind] === old) binding[kind] = id;
     }
   }
-  function removeOutcome(id) {
-    seq.bindings = seq.bindings.filter(b => b.outcome !== id);
-    for (const part of parts) {
-      if (!part.slots) continue;
-      delete part.slots[id];
-      if (!Object.keys(part.slots).length) delete part.slots;
-    }
-  }
   function removeNode() {
-    commit(() => {
-      nodes[kind].splice(nodes[kind].indexOf(node), 1);
-      delete layout[node.id];
-      if (kind === "decision") for (const o of node.outcomes) removeOutcome(o.id);
-      for (const part of parts) {
-        if (part.parent !== node.id) continue;
-        part.role = "overlay";
-        delete part.parent;
-        for (const s of sequences) for (const t of s.tracks) if (t.part === part.id) delete t.orbit;
-      }
-      for (const s of sequences) {
-        s.bindings = s.bindings.filter(b => b[kind] !== node.id);
-        s.tracks = s.tracks.filter(t => t.part !== node.id);
-        for (const track of s.tracks) if (track.target === node.id) delete track.target;
-      }
-    });
+    const error = deleteNode(draft, seq, kind, node.id);
+    if (error) return feedback.textContent = error;
     onSelect("trigger", seq.id);
+    onChange(draft);
   }
   const main = group(panel, kind);
   const top = row(main);
   if (kind !== "trigger") identifier(top, node, taken, renameNode);
   if (kind === "trigger") {
     property(top, "Start on", seq, "trigger", {
-      options: ["on_use", "on_fire", "on_hit", "on_kill", "on_room_enter", "on_room_clear"],
+      options: ["on_use", "on_fire", "on_hit", "on_kill", "on_room_enter", "on_room_clear"]
+        .filter(t => t !== "on_use" || draft.item.type === "active" || t === seq.trigger),
     });
     property(top, "Duration (ticks)", seq, "duration", { min: 1, max: 300, step: 1 });
     property(top, "On interrupt", seq, "onInterrupt", { options: ["cancel", "finish_now"] });
@@ -235,7 +247,7 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
     field(top, "Kind", node.kind, value => commit(() => {
       node.kind = value;
       node.params = structuredClone(effects[value]);
-    }), { options: Object.keys(effects) });
+    }), { options: Object.keys(effects).filter(id => id !== "custom_lua" || node.id !== "icon" || id === node.kind) });
     const params = row(main);
     for (const key of Object.keys(node.params)) {
       if (key === "apis") {
@@ -262,11 +274,15 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
         }
       });
       property(line, "Weight", outcome, "weight", { min: 1, max: 100 });
-      button(line, "Remove", () => commit(() => {
-        list.splice(list.indexOf(outcome), 1);
-        list[0].weight += outcome.weight;
-        removeOutcome(outcome.id);
-      }), list.length <= 1).setAttribute("aria-label", `Remove outcome ${outcome.id}`);
+      button(line, "Remove", () => {
+        const error = orphanedEffect(draft, seq.bindings.filter(b => b.outcome === outcome.id));
+        if (error) return feedback.textContent = error;
+        commit(() => {
+          list.splice(list.indexOf(outcome), 1);
+          list[0].weight += outcome.weight;
+          removeOutcome(parts, seq, outcome.id);
+        });
+      }, list.length <= 1).setAttribute("aria-label", `Remove outcome ${outcome.id}`);
     }
     const actions = row(main);
     button(actions, "+ Outcome", () => commit(() => {
@@ -280,35 +296,37 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
         const part = parts.find(p => p.id === t.part);
         if (part) (part.slots ??= {})[id] = 0;
       }
-    }), !list.some(o => o.weight >= 2));
+    }), list.length >= 100 || !list.some(o => o.weight >= 2));
     button(actions, "Even weights", () => commit(() => {
       list.forEach((o, i) => { o.weight = Math.floor(100 / list.length) + Number(i < 100 % list.length); });
     }));
   } else if (kind === "part") {
+    const parents = parts.filter(p => canAttach(parts, p.id, node.id));
     field(top, "Role", node.role, role => commit(() => {
       node.role = role;
-      if (role === "attached") node.parent = parts.find(p => p !== node)?.id;
+      if (role === "attached") node.parent = parents[0]?.id;
       else {
         delete node.parent;
         for (const s of sequences) for (const t of s.tracks) if (t.part === node.id) delete t.orbit;
       }
-    }), { options: ["overlay", "attached", "world", "projectile", "burst"] });
+    }), { options: ["overlay", "attached", "world", "projectile", "burst"].filter(r => r !== "attached" || parents.length || node.role === r) });
     if (node.role === "attached") {
-      property(top, "Parent", node, "parent", { options: [["", "Choose part"], ...ids(parts.filter(p => p !== node))] });
+      property(top, "Parent", node, "parent", { options: ids(parents) });
     }
-    property(main, "Art description", node, "description");
-    const size = row(main);
+    const appearance = ui.details(panel, node.id + "/appearance", "Artwork & size");
+    property(appearance, "Art description", node, "description");
+    const size = row(appearance);
     for (const [i, title] of ["Width", "Height"].entries()) {
       property(size, title, node.size, i, { min: 8, max: 128, step: 1 });
     }
     property(size, "Pivot X", node.pivot, 0);
     property(size, "Pivot Y", node.pivot, 1);
-    const art = row(main);
+    const art = row(appearance);
     property(art, "Source", node, "source", { options: ["placeholder", "generated", "imported"] });
     property(art, "Lock art", node, "locked");
     const slots = sequences.flatMap(outcomes);
     if (slots.length) {
-      const angles = row(group(panel, "Slot angles · clockwise from twelve"));
+      const angles = row(ui.details(panel, node.id + "/slots", "Slot angles · clockwise from twelve"));
       for (const { id } of slots) {
         field(angles, id, node.slots?.[id], value => commit(() => {
           if (value !== undefined) (node.slots ??= {})[id] = value;
@@ -319,7 +337,7 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
         }), { type: "number", step: "any", placeholder: "None" });
       }
     }
-    const clips = group(panel, "Clips");
+    const clips = ui.details(panel, node.id + "/clips", "Clips & frames");
     function replaceClip(old, id) {
       for (const s of sequences) {
         for (const ref of [...s.tracks, ...s.bindings]) {
@@ -348,38 +366,24 @@ export function mountInspector(root, { plan, sequenceId, selection, issues = [],
     button(clips, "+ Clip", () => commit(() => node.clips.push(clip(freshId("clip", ids(node.clips))))), node.clips.length >= 6);
   }
 
-  const links = group(panel, "Connections");
-  const destinations = [
-    ...blocks.map(e => [e.id, `Effect · ${e.id}`]),
-    ...parts.flatMap(p => p.clips.map(c => [`${p.id}/${c.id}`, `Play · ${p.id} / ${c.id}`])),
-  ];
-  function connect(binding, destination) {
-    delete binding.part;
-    delete binding.clip;
-    delete binding.effect;
-    if (destination.includes("/")) [binding.part, binding.clip] = destination.split("/");
-    else binding.effect = destination;
-  }
-  const matching = seq.bindings.filter(b => kind === "trigger" || b[kind] === node.id ||
-    (kind === "decision" && node.outcomes.some(o => o.id === b.outcome)));
-  for (const b of matching) {
-    const line = row(links);
-    property(line, "Cue", b, "cue", { options: ids(seq.cues) });
-    field(line, "Action", b.effect ?? `${b.part}/${b.clip}`, value => commit(() => connect(b, value)), { options: destinations });
-    property(line, "Outcome", b, "outcome", { optional: true, options: [["", "Always"], ...ids(outcomes(seq))] });
-    button(line, "×", () => commit(() => seq.bindings.splice(seq.bindings.indexOf(b), 1)))
-      .setAttribute("aria-label", `Disconnect ${b.cue} from ${b.effect ?? b.part}`);
-  }
-  if (!seq.cues.length || !destinations.length) {
-    element(links, "p", !seq.cues.length ? "Add a cue to connect an action." : "Add a part or effect to connect this cue.");
-  } else {
-    button(links, "+ Connection", () => commit(() => {
-      const b = { cue: kind === "cue" ? node.id : seq.cues[0].id };
-      if (kind === "decision") b.outcome = node.outcomes[0].id;
-      const target = kind === "part" ? `${node.id}/${node.clips[0].id}` : kind === "effect" ? node.id : destinations[0][0];
-      connect(b, target);
-      seq.bindings.push(b);
-    }));
+  if (kind === "cue") {
+    const actions = seq.bindings.filter(b => b.cue === node.id);
+    if (!actions.length) element(panel, "p", "Use Arrow to connect this cue to a part or effect.");
+    for (const [index, b] of actions.entries()) {
+      const target = b.effect ?? b.part;
+      const action = ui.details(panel, `${node.id}/action/${index}`,
+        `${b.effect ? "Apply" : "Play"} ${target} · ${b.outcome ?? "always"}`);
+      const part = parts.find(p => p.id === b.part);
+      if (part) property(action, "Clip", b, "clip", { options: ids(part.clips) });
+      if (seq.decisions.length) property(action, "Outcome", b, "outcome", {
+        optional: true, options: [["", "Always"], ...ids(outcomes(seq))],
+      });
+      button(action, "Disconnect", () => {
+        const error = orphanedEffect(draft, [b]);
+        if (error) return feedback.textContent = error;
+        commit(() => seq.bindings.splice(seq.bindings.indexOf(b), 1));
+      }).setAttribute("aria-label", `Disconnect ${node.id} from ${target}`);
+    }
   }
   if (kind !== "trigger") button(panel, `Remove ${kind}`, removeNode).className = "edit-delete";
   return { destroy: ui.destroy };

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import schema from "../content-contract/item-plan.schema.json" with { type: "json" };
 import sample from "../content-contract/plans/casino-wheel.json" with { type: "json" };
 import { DEFAULT_GENERATION_TOKENS } from "./generation-budget.mjs";
 import { draftPlan } from "./plan-draft.mjs";
@@ -21,8 +20,8 @@ test("a description makes one plan request with the current contract and no fabr
   assert.equal(request.kind, "plan");
   assert.equal(request.maxOutputTokens, DEFAULT_GENERATION_TOKENS);
   assert.deepEqual(request.input, { message, previous: null, sketch: null });
-  assert.ok(request.prompt.includes(JSON.stringify(schema)));
-  assert.ok(request.prompt.includes(JSON.stringify(sample)));
+  assert.ok(request.prompt.length < 6200);
+  assert.match(request.prompt, /Example of the format only: .*"sequences":.*"bindings":/);
   assert.ok(request.prompt.includes(message));
   assert.equal(request.images, undefined);
 });
@@ -112,6 +111,58 @@ test("invalid inputs fail before calling the model", async () => {
   }
   assert.equal(calls, 0);
   await assert.rejects(draftPlan({ message }), /model/i);
+});
+
+test("oversized in-game name and description are shortened instead of rejecting the draft", async () => {
+  const reply = structuredClone(sample);
+  reply.item.name = "The Cosmos, a quality 4 constellation item that fills the room with stars";
+  reply.item.description = "I want to work on an complex item which called 'the cosmos' it is a quality 4 item which has stars spawn in the room in intervals and when enough stars spawn we connect them with light beams.";
+  const plan = await draftPlan({ message, modelClient: () => reply });
+  assert.ok(Buffer.byteLength(plan.item.name, "utf8") <= 64);
+  assert.ok(Buffer.byteLength(plan.item.description, "utf8") <= 64);
+  assert.equal(plan.item.description, plan.item.name);
+  assert.equal(plan.parts.length, sample.parts.length);
+});
+
+test("an invalid first reply is retried once with the validation error", async () => {
+  const requests = [];
+  const plan = await draftPlan({ message, modelClient(request) {
+    requests.push(request);
+    if (requests.length === 1) return { ...structuredClone(sample), effects: [] };
+    return sample;
+  } });
+  assert.deepEqual(plan, sample);
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].prompt, /previous plan was invalid/i);
+  assert.match(requests[1].prompt, /"effects":\[\]/);
+});
+
+test("omitted sequence arrays and a wrapped plan are accepted after defaults are filled", async () => {
+  const reply = {
+    item: { name: "Spark", description: "A short flash", type: "passive", quality: 1, charges: 0 },
+    sequence: { id: "enter", trigger: "on_room_enter" },
+  };
+  const plan = await draftPlan({ message, modelClient: () => ({ plan: reply }) });
+  assert.equal(plan.schemaVersion, 1);
+  assert.deepEqual(plan.sequences[0].tracks, []);
+  assert.deepEqual(plan.sequences[0].bindings, []);
+  assert.equal(plan.sequences[0].onInterrupt, "cancel");
+  assert.equal(plan.sequences[0].duration, 60);
+});
+
+test("a missing sequences field is retried with the incomplete plan", async () => {
+  const requests = [];
+  const incomplete = structuredClone(sample);
+  delete incomplete.sequences;
+  const plan = await draftPlan({ message, modelClient(request) {
+    requests.push(request);
+    return requests.length === 1 ? incomplete : sample;
+  } });
+  assert.deepEqual(plan, sample);
+  assert.match(requests[1].prompt, /sequences: Required field is missing/);
+  const repair = requests[1].prompt.split("Repair this plan")[1] ?? "";
+  assert.match(repair, /"name":"Casino Wheel"/);
+  assert.doesNotMatch(repair, /"sequences"/);
 });
 
 test("invalid, truncated and non-plan replies fail without returning a partial draft", async () => {

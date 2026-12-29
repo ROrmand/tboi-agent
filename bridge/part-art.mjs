@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
+import { cleanSprite, SpriteQualityError } from "./sprite-cleanup.mjs";
+import { splitArtDirection } from "./plan-revision.mjs";
 import sharp from "sharp";
 import {
   createStillGenerator,
   DETERMINISTIC_PNG_OPTIONS,
   generatePlaceholderIconBuffer,
-  normalizeIconBuffer,
-  removeKeyableBackground,
   SUPPORTED_ART_BACKENDS,
   WorkbenchArtError,
 } from "./workbench-art.mjs";
@@ -15,19 +15,20 @@ function artBrief({ plan, part, artBackend = "placeholder" }) {
   if (!SUPPORTED_ART_BACKENDS.includes(artBackend)) {
     throw new WorkbenchArtError("UNSUPPORTED_ART_BACKEND", "Unknown part art backend.");
   }
-  const { description: style, palette } = plan.style;
-  const shared = { artBackend, style, palette };
+  const { palette } = plan.style;
+  const { style, icon } = splitArtDirection(plan.style.description);
+  const shared = { pipeline: 2, artBackend, name: plan.item.name, style, palette };
   if (part === null) {
-    const { name, description, type } = plan.item;
     const roulette = plan.parts.some(p => p.id === "wheel" && p.slots);
-    return { ...shared, id: "icon", size: [32, 32], name, description, type, roulette };
+    return { ...shared, id: "icon", size: [32, 32], description: icon, roulette, circle: roulette };
   }
   const { id, role, size, description, slots = {} } = part;
   if (!Array.isArray(size) || size.length !== 2 ||
       !size.every(n => Number.isInteger(n) && n >= 8 && n <= 128)) {
     throw new WorkbenchArtError("INVALID_PART_SIZE", "Expected a part size of 8 to 128 pixels per side.");
   }
-  return { ...shared, id, role, size, description, slots: Object.entries(slots).sort() };
+  const circle = id === "wheel" || id === "ball";
+  return { ...shared, id, role, size, description, circle, slots: Object.entries(slots).sort() };
 }
 
 function digest(value) {
@@ -36,6 +37,15 @@ function digest(value) {
 
 export function partArtHash(input) {
   return digest(artBrief(input));
+}
+
+// A focused redraw must not charge for unrelated, still-current v1 sprites.
+export function matchesLegacyArt(input, hash) {
+  const { artBackend, style, palette, id, size, role, description, slots, roulette } = artBrief(input);
+  const shared = { artBackend, style, palette };
+  if (input.part) return hash === digest({ ...shared, id, role, size, description, slots });
+  const { name, type, description: pickup } = input.plan.item;
+  return !description && hash === digest({ ...shared, id, size, name, description: pickup, type, roulette });
 }
 
 const ink = [34, 18, 34], bronze = [143, 65, 36], gold = [255, 184, 57];
@@ -128,7 +138,7 @@ async function placeholder(brief, seed, slot) {
   if (roulette || id === "wheel") {
     paint = rouletteWheel(brief.slots?.length ? brief.slots : standardSlots, accent, roulette);
   } else if (id === "icon") {
-    return generatePlaceholderIconBuffer({ name: brief.name, itemType: brief.type, seed });
+    return generatePlaceholderIconBuffer({ name: brief.name, seed });
   } else if (id === "ball" || role === "projectile") {
     paint = (x, y) => pearl(x / 4, y / 4, accent);
   } else if (role === "burst") {
@@ -170,44 +180,68 @@ export async function placeholderFrames(part) {
   return frames;
 }
 
-async function fitPart(source, [width, height]) {
-  const keyed = await removeKeyableBackground(source);
-  const background = { r: 0, g: 0, b: 0, alpha: 0 };
-  const pixels = await sharp(keyed)
-    .trim({ background, threshold: 1, lineArt: true })
-    .resize(width, height, { fit: "contain", kernel: "nearest", background })
-    .ensureAlpha().raw().toBuffer();
-  if (!pixels.some((v, i) => i % 4 === 3 && v)) {
-    throw new WorkbenchArtError("EMPTY_PART_SPRITE", "Part is empty after background removal and fitting.");
+function stillPrompt(brief) {
+  if (brief.artBackend === "comfyui" && !brief.circle && brief.role !== "burst") {
+    const subject = brief.description || brief.name;
+    return "(a single isolated object:1.4), " + subject + ". Centered, plain pure white background, wide white border, " +
+      "stylized game icon, flat shading, bold dark outline, pixel art. " + brief.style;
   }
-  return sharp(pixels, { raw: { width, height, channels: 4 } }).png(DETERMINISTIC_PNG_OPTIONS).toBuffer();
+  const subject = brief.id === "icon"
+    ? `collectible icon for ${brief.name}. ${brief.description || (brief.roulette
+      ? "Top-down circular roulette wheel, brass rim, colored pockets and one ivory bead"
+      : "One emblematic object with a simple, distinctive silhouette")}`
+    : `${brief.role} sprite of ${brief.id.replaceAll("_", " ")}. ${brief.description}`;
+  const slots = brief.slots?.length
+    ? `Slots clockwise from twelve in degrees: ${brief.slots.map(pair => pair.join(" ")).join(", ")}. ` : "";
+  const shape = brief.circle ? "Perfectly circular outer contour, face on, no perspective. " :
+    brief.role === "burst" ? "Radial impact with a bright core and detached sparks. " : "";
+  return `One centered pixel art ${subject}. ${slots}${shape}${brief.style}. Palette: ${brief.palette.join(", ")}. ` +
+    `Readable at ${brief.size.join("x")} pixels. Thick dark outline, chunky clusters, upper-left highlights. ` +
+    "Fill most of the canvas with a clean white margin, solid white background, no text or shadow.";
+}
+
+async function shapeGuide(brief, variation) {
+  if (!brief.circle && brief.role !== "burst") {
+    // Suggest placement without imposing a specific object's contour.
+    return sharp(Buffer.from('<svg width="512" height="512"><rect width="512" height="512" fill="white"/>' +
+      '<circle cx="256" cy="256" r="130" fill="#999999"/></svg>')).blur(40).png().toBuffer();
+  }
+  const sprite = await placeholder({ ...brief, size: [64, 64] }, variation);
+  return sharp(sprite).resize(448, 448, { kernel: "nearest" })
+    .extend({ top: 32, bottom: 32, left: 32, right: 32, background: "white" })
+    .flatten({ background: "white" }).png().toBuffer();
 }
 
 export async function generatePartArt({ plan, part, artBackend, onProgress, seed = "", options = {} }) {
   const brief = artBrief({ plan, part, artBackend });
-  // A manual reroll changes the rendering, not the saved brief's freshness.
-  const variation = digest([brief, seed]);
-  const icon = part === null;
-  await onProgress?.(icon ? "Generating item icon" : `Generating ${brief.id} sprite`);
+  // The same item-wide noise and tint anchor every still. Manual rerolls
+  // affect the selected render only and never change the freshness hash.
+  const variation = digest([brief.name, brief.style, brief.palette, seed]);
+  await onProgress?.(part === null ? "Generating item icon" : `Generating ${brief.id} sprite`);
   if (brief.artBackend === "placeholder") return placeholder(brief, variation);
 
   const generate = await createStillGenerator(brief.artBackend, options);
-  const subject = icon
-    ? `${brief.type} collectible icon for ${brief.name}${brief.roulette ? ", roulette wheel" : ""}`
-    : `${brief.role} sprite of ${brief.id.replaceAll("_", " ")}`;
-  const slots = brief.slots?.length
-    ? `Slots clockwise from twelve in degrees: ${brief.slots.map(pair => pair.join(" ")).join(", ")}. ` : "";
-  const source = await generate({
-    prompt: `One isolated, centered pixel art ${subject}: ${brief.description}. ${slots}` +
-      `${brief.style}. Palette: ${brief.palette.join(", ")}. Readable at ${brief.size.join("x")} pixels. ` +
-      "Bold dark outline, solid white background, no spritesheet, no text, no shadow.",
-    negative: "spritesheet, grid, multiple frames, multiple objects, text, scenery, character, shadow",
-    label: brief.id,
-    seed: Number.parseInt(variation.slice(0, 8), 16) & 0x7fffffff,
-  });
-  if (!(source instanceof Uint8Array) || !source.length) {
-    throw new WorkbenchArtError("INVALID_IMAGE_BUFFER", "Expected a non-empty sprite image.");
+  const denoise = brief.circle || brief.role === "burst" ? 0.42 : 0.91;
+  const guide = artBackend === "comfyui" ? await shapeGuide(brief, variation) : undefined;
+  const baseSeed = Number.parseInt(variation.slice(0, 8), 16);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const source = await generate({
+      prompt: stillPrompt(brief),
+      negative: "pattern, repeating texture, collage, tiled, collection, duplicates, spritesheet, grid, multiple frames, multiple objects, text, scenery, character, shadow, cropped",
+      label: brief.id, editorStill: true, guide, denoise, seed: (baseSeed + attempt) & 0x7fffffff,
+    });
+    if (!(source instanceof Uint8Array) || !source.length) {
+      throw new WorkbenchArtError("INVALID_IMAGE_BUFFER", "Expected a non-empty sprite image.");
+    }
+    try {
+      return await cleanSprite(source, brief);
+    } catch (error) {
+      if (!(error instanceof SpriteQualityError)) throw error;
+      if (attempt) {
+        throw new WorkbenchArtError(error.code,
+          `${brief.id} failed after two attempts. ${error.message} Simplify the visual description or change the style and regenerate.`);
+      }
+      await onProgress?.(`Retrying ${brief.id} with a new seed. ${error.message}`);
+    }
   }
-  await sharp(source, { limitInputPixels: 4096 ** 2 }).metadata();
-  return icon ? normalizeIconBuffer(source) : fitPart(source, brief.size);
 }

@@ -40,7 +40,7 @@ function checkShape(plan, errors) {
     if (rule.type === "string") {
       if (typeof value !== "string") return error("Expected a string.");
       if (rule === defs.itemText && (value.length > 64 || utf8.encode(value).length > 64)) {
-        return error("Use at most 64 UTF-8 bytes.");
+        return error("Use at most 64 UTF-8 bytes. This is the short in-game pickup text.");
       }
       if (rule.maxLength && (value.length > rule.maxLength * 2 || [...value].length > rule.maxLength)) {
         return error(`Use at most ${rule.maxLength} characters.`);

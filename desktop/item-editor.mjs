@@ -4,12 +4,12 @@ import { DEFAULT_GENERATION_TOKENS, validGenerationBudget } from "../bridge/gene
 import { sanitizeAuthorErrorMessage } from "../bridge/item-author.mjs";
 import { assertProject } from "../bridge/item-project.mjs";
 import { prepareReferences } from "../bridge/item-references.mjs";
-import { generatePartArt, partArtHash, placeholderFrames } from "../bridge/part-art.mjs";
+import { generatePartArt, matchesLegacyArt, partArtHash, placeholderFrames } from "../bridge/part-art.mjs";
 import { importPng } from "../bridge/part-import.mjs";
 import { publishPlan } from "../bridge/plan-build.mjs";
 import { draftPlan } from "../bridge/plan-draft.mjs";
 import { generateHandler, handlerHash } from "../bridge/plan-handlers.mjs";
-import { reviseProject } from "../bridge/plan-revision.mjs";
+import { pendingArtHash, reviseProject } from "../bridge/plan-revision.mjs";
 
 function checkId(id) {
   if (typeof id !== "string" || !/^editor_[a-f0-9]{24}$/.test(id)) throw new Error("Invalid project ID.");
@@ -38,15 +38,20 @@ export function createItemEditor({
   async function generate(input, onProgress, maxOutputTokens) {
     const project = structuredClone(input.project);
     const { plan, files, hashes } = project;
+    const only = input.only;
+    if (only !== undefined && only !== "icon" && !plan.parts.some(p => p.id === only) &&
+        !plan.effects.some(e => e.kind === "custom_lua" && e.id === only)) throw new Error("Unknown generation target.");
+    // Even a failed or partial regeneration can leave the same inputs on disk.
+    // Only successful publication below makes the project installable again.
+    await projects.clearBuild(project.itemId);
     const artBackend = await getBackend();
     const tasks = tasksFor(plan, artBackend);
-    const only = input.only;
-    if (only !== undefined && !tasks.some(t => t.id === only)) throw new Error("Unknown generation target.");
     const statuses = {};
     const progress = (id, status, message = "") => {
       statuses[id] = { status, message };
       onProgress({ id, status, message });
     };
+    const redrawSeed = randomBytes(4).readUInt32LE();
     let ready = false;
     for (const { id, part, effect, hash, key } of tasks) {
       if (only && id !== only) continue;
@@ -61,7 +66,8 @@ export function createItemEditor({
         }
         continue;
       }
-      if (!only && hashes[id] === hash && files[key]) {
+      if (!only && files[key] && (hashes[id] === hash ||
+          (!effect && matchesLegacyArt({ plan, part, artBackend }, hashes[id])))) {
         progress(id, "unchanged");
         continue;
       }
@@ -76,7 +82,7 @@ export function createItemEditor({
             ready = true;
           }
           const png = await render({ plan, part, artBackend, onProgress: report,
-            ...(only && { seed: randomBytes(4).readUInt32LE() }) });
+            ...((only || hashes[id] === pendingArtHash) && { seed: redrawSeed }) });
           files[key] = "data:image/png;base64," + png.toString("base64");
           if (part) {
             part.source = artBackend === "placeholder" ? "placeholder" : "generated";
@@ -96,7 +102,9 @@ export function createItemEditor({
     const result = { project, statuses, built: false };
     if (only || Object.values(statuses).some(s => s.status === "failed")) return result;
     try {
-      await publish({ project, rootDir, library });
+      const conversation = await chat.open(project.itemId);
+      const record = await publish({ project, rootDir, library, conversation });
+      await projects.recordBuild(project, record.intent.editorHash);
       result.built = true;
     } catch (error) {
       result.error = reason(error);
@@ -118,13 +126,7 @@ export function createItemEditor({
       return saved;
     }
     if (action === "import") return importPng(input.options);
-    if (action === "delete") {
-      const id = checkId(input.itemId);
-      const record = await library.get(id);
-      if (record?.intent?.editorHash) return chat.remove(id);
-      if (record) throw new Error("This ID belongs to a chat item.");
-      return chat.edit(() => projects.remove(id));
-    }
+    if (action === "delete") return chat.remove(checkId(input.itemId), { editorOnly: true });
     return chat.edit(async () => {
       checkId(project?.itemId);
       await assertProject(project);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerQuestion, classifyTurn, recentMemory } from "./item-dialogue.mjs";
+import { answerQuestion, artTargets, classifyTurn, recentMemory } from "./item-dialogue.mjs";
 import { inferItemIntent } from "./item-intent.mjs";
 
 test("only a standalone install request authorizes installation", () => {
@@ -21,6 +21,24 @@ test("route review actions separately from generation and discussion", () => {
     ["Give me some ideas for alternate effects", "chat"], ["I want to discuss the design", "chat"],
     ["Can you make it blue?", "generate"], ["Try again", "generate"], ["Damage up", "generate"],
   ]) assert.equal(classifyTurn(message), kind, message);
+});
+
+test("art requests target existing visuals without taking over questions or gameplay edits", () => {
+  const parts = ["wheel", "ball", "payout_flash"].map(id => ({ id }));
+  for (const [message, ids] of [
+    ["Can we polish the wheel so it looks more detailed?", ["wheel"]],
+    ["Make the wheel circular", ["wheel"]],
+    ["Simplify the payout flash and ball", ["ball", "payout_flash"]],
+    ["Redesign all of the asset files to be more simple.", ["icon", "wheel", "ball", "payout_flash"]],
+    ["Redraw the wheel icon", ["icon"]],
+  ]) {
+    assert.equal(classifyTurn(message, parts), "generate");
+    assert.deepEqual(artTargets(message, parts), ids);
+  }
+  for (const message of ["How can we polish the wheel?", "Can we discuss the wheel?", "Show artwork",
+    "Make the wheel spin faster", "Make the red wheel give three coins", "Make the red payout give more damage", "Do not redraw the wheel"]) {
+    assert.deepEqual(artTargets(message, parts), []);
+  }
 });
 
 test("memory excludes thumbnails, bounds UTF-8 text and keeps recent turns in order", () => {

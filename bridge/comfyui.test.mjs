@@ -59,3 +59,17 @@ test("ComfyUI uses a temporary guide, VAE encoding and low denoise for motion", 
   });
   await assert.rejects(generateComfyImage({ baseUrl: "http://example.invalid", guide: Buffer.from("guide") }), /prompt ID/);
 });
+
+test("editor still sampling preserves turbo and unrelated workflows", async t => {
+  const settings = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { steps, cfg } = JSON.parse(init.body).prompt[5].inputs;
+    settings.push([steps, cfg]);
+    return Response.json({});
+  });
+  for (const [checkpoint, editorStill] of [["pixel.safetensors", true], ["sd_xl_TURBO.safetensors", true],
+    ["pixel.safetensors", false]]) {
+    await assert.rejects(generateComfyImage({ baseUrl: "http://example.invalid", checkpoint, editorStill }), /prompt ID/);
+  }
+  assert.deepEqual(settings, [[24, 6], [4, 1], [4, 1]]);
+});

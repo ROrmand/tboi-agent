@@ -256,10 +256,10 @@ test("renderer HTML, preload script, and status view-model expose the chat and a
     readFile(path.join(rootDir, "desktop", "preload.cjs"), "utf8"),
   ]);
 
-  for (const id of ["workbench-root", "library", "new-item", "thread", "composer", "send", "drawer", "status-bar"]) {
+  for (const id of ["workbench-root", "library", "new-item", "thread", "composer", "send", "chatbot", "sequence", "assets", "advanced", "ed-build", "ed-save", "status-bar"]) {
     assert.ok(html.includes(`id="${id}"`));
   }
-  assert.doesNotMatch(html, /revision|spec-editor|save-slot/i);
+  assert.doesNotMatch(html, /<dialog|open-editor|ed-auto|spec-editor|save-slot/i);
   assert.match(preload, /contextBridge\.exposeInMainWorld\("workbenchApi"/);
   assert.match(preload, /ipcRenderer\.invoke\("workbench:resume-conversation"/);
   assert.match(preload, /ipcRenderer\.invoke\("workbench:get-status"/);
@@ -295,8 +295,8 @@ function mockElement() {
     getAttribute(key) { return attributes.get(key); },
     appendChild(child) { this.children.push(child); },
     replaceChildren(...nodes) { this.children = nodes; },
-    showModal() { this.open = true; },
-    close() { this.open = false; },
+    add(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
     focus() {},
   };
 }
@@ -318,8 +318,10 @@ async function fixture(overrides = {}, confirmAction = () => true, localStorage)
     onProgress(listener) { progress = listener; return () => { progress = null; }; },
     ...overrides,
   };
+  const doc = { defaultView: { localStorage, Option: class {} }, getElementById: id => elements[id], createElement: mockElement };
+  for (const node of Object.values(elements)) node.ownerDocument = doc;
   const mounted = mountWorkbench({
-    doc: { defaultView: { localStorage }, getElementById: id => elements[id], createElement: mockElement },
+    doc,
     compact: { matches: false, addEventListener() {} }, api, confirmAction,
   });
   await mounted.ready;
@@ -436,17 +438,16 @@ test("a failed first turn stays visible across restart and the follow-up continu
   second.destroy();
 });
 
-test("opening a package restores PNG previews and shortcuts send explicit turns without consuming a draft", async () => {
+test("opening a legacy package restores PNG previews and tab shortcuts keep the composer intact", async () => {
   const preview = { id: "tear_burst", dataUrl: "data:image/png;base64,AAAA" };
   const calls = [];
   const item = { itemId: "b", conversationId: "c", name: "Bottle", packageDir: "/b",
     messages: [{ role: "assistant", content: "Frames", previews: [preview, { id: "bad", dataUrl: "file:///x" }] }] };
   const ui = await fixture({
     listItems: async () => [item], openItem: async () => item,
-    sendMessage: async input => {
-      calls.push(input);
-      return { ...item, messages: [...item.messages, { role: "user", content: input.message },
-        { role: "assistant", content: "Done", previews: [preview] }] };
+    syncItem: async id => {
+      calls.push(id);
+      return { record: { ...item, installed: true }, message: "Installed." };
     },
   });
   await ui.items.children[0].click();
@@ -456,11 +457,106 @@ test("opening a package restores PNG previews and shortcuts send explicit turns 
   assert.equal(strips.length, 1);
   assert.equal(strips[0].children[1].alt, "tear burst");
   ui.message.value = "Keep draft";
-  for (const id of ["design", "artwork", "animations", "install"]) await ui[id].click();
-  assert.deepEqual(calls, ["Explain design", "Show artwork", "Show animations", "Install package"]
-    .map(message => ({ itemId: "b", conversationId: "c", message, maxOutputTokens: 8192 })));
+  await ui.review.click();
+  assert.equal(ui["sequence-panel"].hidden, false);
+  assert.equal(ui["ed-start"].hidden, true);
+  assert.match(ui["ed-hint"].textContent, /revise/);
+  await ui.chatbot.click();
+  assert.equal(ui["sequence-panel"].hidden, true);
+  assert.equal(ui.chatbot.getAttribute("aria-pressed"), "true");
+  assert.equal(calls.length, 0);
+  await ui.install.click();
+  assert.deepEqual(calls, ["b"]);
   assert.equal(ui.message.value, "Keep draft");
-  assert.equal(ui.messages.children.at(-1).children[0].children[1].src, preview.dataUrl);
+  assert.equal(ui["ed-note"].textContent, "Installed.");
+});
+
+test("chat opens the saved plan, saves edits before a revision, and blocks stale installs", async () => {
+  const actions = [];
+  const plan = JSON.parse(await readFile(path.join(rootDir, "content-contract/plans/casino-wheel.json"), "utf8"));
+  const record = { ...item, name: plan.item.name, editorProject: true, buildCurrent: true, turnKind: "generate" };
+  const ui = await fixture({
+    getStatus: async () => null,
+    listItems: async () => [record],
+    openItem: async () => record,
+    editor: async input => {
+      actions.push(input.action);
+      if (input.action === "open") return { itemId: record.itemId, plan, files: {}, hashes: {} };
+      if (input.action === "save") {
+        assert.equal(input.project.plan.item.name, "My wheel");
+        record.buildCurrent = false;
+      }
+    },
+    sendMessage: async input => {
+      actions.push("send");
+      assert.equal(input.itemId, record.itemId);
+      assert.equal(input.message, "Make it spin twice");
+      plan.item.name = "Double spin";
+      return { ...record, name: plan.item.name };
+    },
+  });
+  await ui.items.children[0].click();
+  assert.equal(ui.install.disabled, false);
+  await ui.advanced.click();
+  const name = ui["ed-fields"].children[0].children[0];
+  name.value = "My wheel";
+  name.onchange();
+  assert.equal(ui["ed-name"].textContent, "My wheel");
+  assert.equal(ui.sync.disabled, true);
+  assert.equal(ui.install.disabled, true);
+  ui["ed-undo"].onclick();
+  assert.equal(ui.install.disabled, false);
+  ui["ed-redo"].onclick();
+  await ui.chatbot.click();
+  ui.message.value = "Make it spin twice";
+  await ui.composer.fire("submit");
+  assert.deepEqual(actions, ["open", "save", "send", "open"]);
+  assert.equal(ui["ed-name"].textContent, "Double spin");
+  assert.equal(ui["ed-build"].disabled, false);
+  assert.equal(ui["card-install"].disabled, true);
+  assert.equal(ui.count.textContent, "1");
+});
+
+test("reopening a saved visual edit lists its pending redraws in the header", async () => {
+  const plan = JSON.parse(await readFile(path.join(rootDir, "content-contract/plans/casino-wheel.json"), "utf8"));
+  const record = { ...item, editorProject: true, buildCurrent: false };
+  const ui = await fixture({
+    listItems: async () => [record], openItem: async () => record,
+    editor: async () => ({ itemId: record.itemId, plan, files: {}, hashes: { wheel: "0".repeat(64) } }),
+  });
+  await ui.items.children[0].click();
+  assert.equal(ui["ed-pending"].hidden, false);
+  assert.match(ui["ed-pending"].textContent, /Awaiting redraw .*wheel/);
+  assert.equal(ui.install.disabled, true);
+});
+
+test("Generate art builds only the requested successful chat draft", async () => {
+  const plan = JSON.parse(await readFile(path.join(rootDir, "content-contract/plans/casino-wheel.json"), "utf8"));
+  const project = { itemId: item.itemId, plan, files: {}, hashes: {} };
+  const record = { ...item, editorProject: true, turnKind: "generate" };
+  const actions = [];
+  const ui = await fixture({
+    sendMessage: async () => record,
+    openItem: async () => record,
+    editor: async input => {
+      actions.push(input.action);
+      if (input.action === "open") return project;
+      assert.equal(input.project.itemId, item.itemId);
+      return { project, built: true, statuses: {} };
+    },
+  });
+  ui["generate-art"].checked = true;
+  ui.message.value = "Make a wheel";
+  await ui.composer.fire("submit");
+  assert.deepEqual(actions, ["open", "generate"]);
+  assert.equal(ui["generate-art"].checked, false);
+  assert.equal(ui["assets-panel"].hidden, false);
+  await ui.chatbot.click();
+  record.turnKind = "chat";
+  ui["generate-art"].checked = true;
+  ui.message.value = "How does it work?";
+  await ui.composer.fire("submit");
+  assert.deepEqual(actions, ["open", "generate"]);
 });
 
 test("activity respects scroll position, marks failure, replaces on retry, and clears on switch", async () => {
@@ -709,7 +805,7 @@ test("advanced tools inspect only the selected package and confirm deletion", as
   }, () => confirmed);
   await ui.advanced.click();
   assert.equal(ui.inspect.disabled, true);
-  ui.close.click();
+  await ui.chatbot.click();
   await ui.items.children[0].click();
   await ui.advanced.click();
   await ui.inspect.click();
@@ -723,7 +819,7 @@ test("advanced tools inspect only the selected package and confirm deletion", as
   assert.equal(calls.at(-1), "bottle");
   assert.equal(ui.card.hidden, true);
   assert.equal(ui.count.textContent, "0");
-  assert.equal(ui.drawer.open, false);
+  assert.equal(ui["advanced-panel"].hidden, true);
 });
 
 test("library load failures can be retried", async () => {

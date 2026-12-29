@@ -17,10 +17,14 @@ export async function assertComfyUiReady(baseUrl) {
   }
 }
 
-export async function generateComfyImage({ baseUrl, checkpoint, prompt, negative, width = 512, height = 512, seed, guide, denoise = 0.2, onStage = () => {} }) {
+export async function generateComfyImage({ baseUrl, checkpoint, prompt, negative, width = 512, height = 512, seed, guide, denoise = 0.2, editorStill = false, onStage = () => {} }) {
   const url = baseUrl.replace(/\/$/, "");
   const clientId = `nebius-isaac-${randomUUID()}`;
   const workflow = buildWorkflow(checkpoint, prompt, negative, width, height, seed);
+  // Distilled checkpoints need the existing short schedule and low guidance.
+  if (editorStill && !/turbo|lightning|lcm|hyper[-_ ]?sd/i.test(checkpoint)) {
+    Object.assign(workflow["5"].inputs, { steps: 24, cfg: 6 });
+  }
   if (guide !== undefined) {
     if (!Buffer.isBuffer(guide) || !guide.length || !Number.isFinite(denoise) || denoise <= 0 || denoise > 1) {
       throw new Error("Expected a guide image and denoise strength in (0, 1].");

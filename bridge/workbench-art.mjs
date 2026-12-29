@@ -303,7 +303,7 @@ function detectCornerKeyColor(data, width, height, { tolerance, alphaThreshold }
   };
 }
 
-async function removeKeyableBackgroundRaw(imageBuffer, options = {}) {
+export async function removeKeyableBackgroundRaw(imageBuffer, options = {}) {
   assertImageBuffer(imageBuffer, "imageBuffer");
 
   const tolerance = Number.isFinite(options.tolerance)
@@ -1268,9 +1268,10 @@ export async function createStillGenerator(backend, options) {
     );
   }
 
-  const generate = async ({ prompt, negative, seed, guide }) => {
+  const generate = async ({ prompt, negative, seed, guide, editorStill, denoise }) => {
     try {
-      return await generateImage({ baseUrl, checkpoint, prompt, negative, seed, guide, width: 512, height: 512 });
+      return await generateImage({ baseUrl, checkpoint, prompt, negative, seed, guide, width: 512, height: 512,
+        ...(editorStill && { editorStill, denoise }) });
     } catch (error) {
       if (error instanceof WorkbenchArtError) throw error;
       throw new WorkbenchArtError(

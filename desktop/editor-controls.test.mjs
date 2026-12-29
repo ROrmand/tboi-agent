@@ -71,14 +71,11 @@ function mount(kind, id, issues = [], plan = fixture()) {
   return { root, instance, changes, selections, seeks, find, field, latest, seq };
 }
 
-test("inspector selects nodes and creates a connected effect from a cue without changing the original", () => {
+test("inspector edits the selected cue without the old node picker or connections table", () => {
   const ui = mount("cue", "hit");
-  ui.field("Selected node").change("part:dial");
-  assert.deepEqual(ui.selections, [["part", "dial"]]);
-  ui.find("+ Effect").click();
-  assert.deepEqual(ui.latest().effects.at(-1), { id: "effect", kind: "heal", params: { amount: 1 } });
-  assert.deepEqual(ui.seq().bindings.at(-1), { cue: "hit", effect: "effect" });
-  assert.deepEqual(ui.selections.at(-1), ["effect", "effect"]);
+  assert.equal(tree(ui.root).some(n => ["Selected node", "Connections", "+ Effect"].includes(n.textContent)), false);
+  ui.field("When").change("tick");
+  assert.deepEqual(ui.seq().cues[1], { id: "hit", tick: 0 });
   ui.instance.destroy();
   assert.equal(ui.root.children.length, 0);
 });
@@ -105,16 +102,36 @@ test("part IDs, clips and removals keep parent, track, layout and connection ref
   assert.equal(remove.seq().bindings.length, 1);
 });
 
-test("connections switch between effects and follow-up clips and preserve conditions", () => {
-  const ui = mount("cue", "win");
-  ui.field("Action").change("ball/idle");
-  assert.deepEqual(ui.seq().bindings[0], { cue: "win", part: "ball", clip: "idle", outcome: "red" });
+test("cue properties edit only the chosen outcome and follow-up clip", () => {
+  const plan = fixture();
+  plan.parts[0].clips.push({ ...plan.parts[0].clips[0], id: "roll" });
+  const ui = mount("cue", "win", [], plan);
+  ui.field("Clip").change("roll");
+  assert.deepEqual(ui.seq().bindings[1], { cue: "win", part: "dial", clip: "roll" });
+  assert.deepEqual(ui.seq().bindings[0], plan.sequences[0].bindings[0]);
   const next = mount("cue", "win", [], ui.latest());
   next.field("Outcome").change("");
-  assert.deepEqual(next.seq().bindings[0], { cue: "win", part: "ball", clip: "idle" });
+  assert.deepEqual(next.seq().bindings[0], { cue: "win", effect: "prize" });
+  const unlink = mount("cue", "win", [], ui.latest());
+  unlink.find("Disconnect win from prize").click();
+  assert.equal(unlink.changes.length, 0);
+  unlink.find("Disconnect win from dial").click();
+  assert.deepEqual(unlink.seq().bindings, [plan.sequences[0].bindings[0]]);
   const effect = mount("effect", "prize");
   effect.field("Kind").change("status_radius");
   assert.deepEqual(effect.latest().effects[0].params, { radius: 80, status: "freeze", duration: 60 });
+});
+
+test("custom effect properties preserve the binding and reserve the artwork ID", () => {
+  const ui = mount("effect", "prize");
+  ui.field("Kind").change("custom_lua");
+  const custom = mount("effect", "prize", [], ui.latest());
+  custom.field("ID").change("icon");
+  assert.ok(custom.field("ID").error);
+  assert.equal(custom.changes.length, 0);
+  custom.field("APIs (comma separated)").change(" EntityPlayer:AddBlueFlies, ");
+  assert.deepEqual(custom.latest().effects[0].params.apis, ["EntityPlayer:AddBlueFlies"]);
+  assert.deepEqual(custom.seq().bindings, fixture().sequences[0].bindings);
 });
 
 test("outcome edits retain slot angles and weights, deletion removes conditional bindings", () => {
@@ -127,10 +144,16 @@ test("outcome edits retain slot angles and weights, deletion removes conditional
   add.find("+ Outcome").click();
   assert.deepEqual(add.seq().decisions[0].outcomes.map(o => o.weight), [30, 40, 30]);
   assert.equal(add.latest().parts[0].slots.outcome, 0);
-  const remove = mount("decision", "color", [], add.latest());
+  const blocked = mount("decision", "color", [], add.latest());
+  blocked.find("Remove outcome gold").click();
+  assert.equal(blocked.changes.length, 0);
+  const rebound = add.latest();
+  rebound.sequences[0].bindings.push({ cue: "hit", effect: "prize" });
+  const remove = mount("decision", "color", [], rebound);
   remove.find("Remove outcome gold").click();
   assert.deepEqual(remove.seq().decisions[0].outcomes.map(o => o.weight), [70, 30]);
-  assert.equal(remove.seq().bindings.length, 1);
+  assert.equal(remove.seq().bindings.length, 2);
+  assert.ok(remove.seq().bindings.every(b => !b.outcome));
   assert.deepEqual(remove.latest().parts[0].slots, { blue: 180, outcome: 0 });
 });
 

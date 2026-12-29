@@ -16,7 +16,7 @@ body {
   margin: 0;
   height: 100dvh;
   display: grid;
-  grid-template: 66px minmax(0,1fr) / clamp(285px,25vw,370px) minmax(0,1fr);
+  grid-template: 66px minmax(0,1fr) / clamp(254px,21vw,320px) minmax(0,1fr);
   background: url("./grain.svg"), radial-gradient(ellipse at 54% 42%, #f7eddf 20%, #e3d1c1 78%, #ba9e8b);
   color: var(--ink);
   font: 15px/1.5 "Segoe UI", sans-serif;
@@ -28,12 +28,12 @@ button:disabled { opacity: .55; cursor: default }
 button:hover:enabled { color: var(--red) }
 :focus-visible { outline: 3px solid #ac462d; outline-offset: 2px }
 h1,h2,h3,p { margin: 0 }
-h1,h2,h3,#new-item,#send,#advanced {
+h1,h2,h3,#new-item,#send {
   font: 24px/1.15 var(--heading);
   text-transform: uppercase;
 }
-header,.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-header {
+body > header,.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+body > header {
   grid-column: 1/-1;
   position: relative;
   z-index: 2;
@@ -42,14 +42,14 @@ header {
   background: #161312;
   clip-path: polygon(0 0,100% 0,100% 94%,93% 97%,85% 94%,76% 98%,63% 95%,39% 98%,28% 96%,22% 100%,16% 94%,5% 97%,0 95%);
 }
-header button:hover:enabled { color: #ffb69a }
+body > header button:hover:enabled { color: #ffb69a }
 #toggle-library { display: flex; transform: rotate(-2deg) }
-h1 { margin-right: auto; font-size: 29px; transform: rotate(-1deg) }
-#advanced { font-size: 18px; border-bottom: 2px solid; padding: 4px 0 }
-aside,dialog {
+h1 { margin-right: auto; font-size: 27px; transform: rotate(-1deg) }
+header nav { display: flex; gap: clamp(4px,1.5vw,24px) }
+header nav button { border-bottom: 3px solid transparent; padding: 9px 12px; font-size: 16px; color: #d7c2b2 }
+header nav button[aria-pressed=true] { color: #fff5dd; border-color: #ec946e }
+#library {
   background: url("./grain.svg"), linear-gradient(103deg,#cfb69a,var(--paper) 22%,#e8d6bf 83%,#cbb094);
-}
-aside {
   display: flex;
   flex-direction: column;
   padding: 30px 12px 16px;
@@ -66,7 +66,7 @@ aside {
 }
 #new-item { margin: 0 9px; transform: rotate(-1deg) }
 #new-item:hover:enabled,#send:hover:enabled { background: var(--red); color: white }
-aside h2 { margin: 26px 14px 12px; display: flex; align-items: baseline; gap: 10px }
+#library h2 { margin: 26px 14px 12px; display: flex; align-items: baseline; gap: 10px }
 #count { color: var(--muted); font-size: 18px }
 #items { overflow: auto; padding: 6px }
 .empty { padding: 8px; color: var(--muted) }
@@ -108,8 +108,10 @@ aside h2 { margin: 26px 14px 12px; display: flex; align-items: baseline; gap: 10
 .row .copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .copy small { color: var(--muted); margin-top: 4px; font-weight: 600; text-transform: capitalize }
 .effect { font-size: 14px; color: #504139 }
-main { min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) auto; grid-column: 2 }
-body:has(aside[hidden]) main { grid-column: 1/-1 }
+main { min-height: 0; min-width: 0; display: grid; grid-template-rows: auto auto auto minmax(0,1fr); grid-column: 2 }
+main > section { min-width: 0; min-height: 0 }
+#chatbot-panel { display: grid; grid-template-rows: minmax(0,1fr) auto }
+body:has(#library[hidden]) main { grid-column: 1/-1 }
 #thread { overflow: auto; display: flex; flex-direction: column; padding: 28px 24px }
 #thread > *,footer { width: min(100%,760px); margin-inline: auto; flex: none }
 #welcome { margin-block: auto; text-align: center }
@@ -186,16 +188,15 @@ textarea::placeholder,#art-status { color: var(--muted) }
 #send span { font: bold 20px sans-serif }
 [role=alert],#delete { color: var(--red); font-weight: 600 }
 [role=alert]:not(:empty) { margin: 10px 0; max-height: 16vh; overflow: auto }
-dialog { margin: 0 0 0 auto; height: 100%; max-height: 100%; width: min(500px,100%); max-width: 100%; color: inherit; border: none; border-left: 3px solid; padding: 24px }
-dialog::backdrop { background: #241c1970 }
 .budget { display: flex; align-items: center; gap: 4px; padding: 6px 9px; font-size: 14px; color: #594238; border: 1px solid #927d66; border-radius: 7px; background: #f5e8d4 }
 .budget:focus-within { outline: 2px solid var(--ink) }
 #token-limit { width: 7.5ch; font: 600 15px/1.4 Consolas, monospace; color: inherit; padding: 0; border: none; background: transparent; outline: none }
 #token-limit:invalid { color: var(--red) }
 @media (max-width: 385px) { #composer #send { padding-inline: 9px } #composer .toolbar { gap: 5px } }
-dialog h3 { margin: 26px 0 8px; font-size: 20px }
-dialog p { color: #504139; font-size: 14px }
-#close { font-size: 24px }
+#advanced-panel h3 { margin: 26px 0 8px; font-size: 20px }
+#advanced-panel p { color: #504139; font-size: 14px }
+#advanced-panel { overflow: auto; padding: 0 5% 36px }
+#advanced-panel > * { max-width: 840px; margin-inline: auto }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 }
 .tools button,#delete { border: 2px solid; border-radius: 5px; background: #fff2db88; font-size: 14px }
 #status-bar div { display: flex; justify-content: space-between; text-transform: capitalize }
@@ -204,11 +205,11 @@ pre { white-space: pre-wrap; font: 13px/1.5 Consolas,monospace; max-height: 44vh
 summary { cursor: pointer; font-weight: 700; padding: 6px }
 #delete { margin-top: 18px }
 @media (max-width: 740px) {
-  aside { position: fixed; z-index: 1; inset: 66px auto 0 0; width: min(330px,90vw); box-shadow: 3px 0 var(--ink), 0 0 0 100vw #21181366 }
+  #library { position: fixed; z-index: 1; inset: 66px auto 0 0; width: min(330px,90vw); box-shadow: 3px 0 var(--ink), 0 0 0 100vw #21181366 }
   main { grid-column: 1/-1 }
-  header { gap: 4px; padding-inline: 4px 12px }
-  h1 { font-size: 21px }
-  #advanced { font-size: 15px }
+  body > header { gap: 4px; padding-inline: 4px 12px }
+  h1 { display: none }
+  header nav button { font-size: 14px; padding-inline: 4px }
   #thread { padding: 18px 14px }
   footer { width: calc(100% - 28px); padding-bottom: 14px }
   .item { padding: 20px; gap: 16px }

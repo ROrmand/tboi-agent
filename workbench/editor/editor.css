@@ -1,49 +1,71 @@
 @import "./stage.css";
 @import "./controls.css";
+@import "./map.css";
 @import "./art.css";
-@import "./sketch.css";
 
-#open-editor { border: 1px solid #ffe7b988; border-radius: 6px; color: #ffe7b9; font-size: 16px }
-#editor {
-  width: 100%; padding: 0; border: 0; overflow: hidden;
-  background: url("../grain.svg"), linear-gradient(105deg,#e0c9ac,#f2e3cb 45%,#dbc1a5);
+.ed-bar, .ed-line, #ed-switcher, #ed-jobs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
-#editor[open] { display: grid; grid-template-rows: auto minmax(0,1fr) }
-.ed-body { overflow-y: auto; padding: 12px clamp(14px,3vw,52px) 48px; scrollbar-gutter: stable }
-.ed-bar, .ed-tabs, .ed-line, #ed-jobs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
 .ed-bar {
-  background: #211a18; color: #fff0d7; padding: 10px 2vw 13px; box-shadow: 0 3px #7d4734;
+  padding: 8px 22px 12px;
+  border-bottom: 1px dashed #71513975;
+  font-size: 14px;
 }
-.ed-bar h2 { margin-right: 12px }
-#ed-projects { max-width: min(250px,22vw); margin-right: auto }
-.ed-bar select, .ed-line select, #ed-fields :is(select,input) {
+.ed-bar > div { flex: 1; min-width: 120px }
+#ed-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#ed-note { color: var(--muted); font-size: 13px }
+#ed-pending { display: block; color: var(--red); font-weight: 650 }
+#ed-undo, #ed-redo { padding-inline: 6px }
+#ed-save, #install { border: 1px solid #71513999; border-radius: 6px }
+#ed-build, #install:enabled { color: white; background: var(--red); clip-path: var(--tear); padding: 10px 16px }
+#install:enabled { background: #3b633e }
+#ed-build:hover:enabled { background: #70211c }
+#install:hover:enabled { background: #264b2a }
+#error, #ed-issues { padding-inline: 22px }
+#ed-issues, #ed-jobs { max-height: 12vh; overflow: auto; font-size: 13px }
+#sequence-panel {
+  display: grid;
+  grid-template-rows: auto minmax(320px,1fr) auto;
+  padding: 0 16px 12px;
+  overflow: auto;
+}
+.ed-line { padding-block: 7px; font-size: 13px }
+.ed-line select, #ed-fields :is(select,input) {
   font: inherit; color: var(--ink); background: #fff5e2; padding: 7px; border: 1px solid #8a6949; border-radius: 5px;
 }
-.ed-bar button:hover:enabled { color: #ffc8a7 }
-#ed-close { font: 26px/1 sans-serif }
-#ed-build, #ed-draft, #ed-install:enabled { color: white; background: var(--red); clip-path: var(--tear); padding: 9px 18px }
-#ed-install:enabled { background: #3b633e }
-#ed-build:hover:enabled, #ed-draft:hover:enabled { background: #70211c }
-.ed-tabs { border-bottom: 1px dashed #71513999; margin-bottom: 15px }
-.ed-tabs button { border-bottom: 3px solid transparent }
-.ed-tabs button[aria-pressed=true] { border-color: var(--red); color: var(--red) }
-#ed-note { font-weight: 600; font-size: 14px; margin-left: auto; max-width: 50% }
-#ed-brief { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; align-items: center }
-#ed-message { background: #fff8ea; border: 1px solid #907350; border-radius: 9px; padding: 10px 14px; min-height: 62px }
-#ed-message:focus { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) }
-#ed-brief label { display: block; font-size: 13px; text-align: center }
-#ed-brief small { color: #655140 }
-.ed-line { margin: 14px 0 9px }
-.ed-line h2 { margin-right: auto; font-size: 28px }
-.ed-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; align-items: stretch }
-.ed-sheet { min-width: 0; background: #fff6e8ad; border: 1px solid #9c7657; border-radius: 8px 11px 7px 12px; padding: 16px; box-shadow: 1px 3px #54372630 }
-.ed-sheet > h3 { font-size: 20px; margin: 0 0 10px; color: #633626 }
-.ed-sheet > div { max-width: 100%; overflow: auto }
+#ed-sequence { max-width: min(30vw,290px) }
+#ed-example { margin-left: auto; color: var(--red) }
+#ed-empty { align-self: center; text-align: center; padding: 22px }
+#ed-empty h2 { font-size: 32px; margin-bottom: 12px }
+#ed-empty .tools { justify-content: center }
+#ed-canvas { min-height: 0; min-width: 0; display: flex; gap: 10px }
+#ed-map { flex: 1; min-width: 0; min-height: 0 }
+#ed-properties {
+  width: clamp(265px,23vw,350px); overflow: auto;
+  background: #fff6e8bc; border: 1px solid #9c7657; border-radius: 8px; padding: 8px 12px 16px;
+}
+#ed-dismiss { display: block; font-size: 22px; line-height: 1; margin-left: auto; padding: 0 4px 4px }
+#ed-motion { margin-top: 12px; border-top: 1px dashed #71513988 }
+#ed-stage:not(:empty) { padding-top: 10px }
+#ed-stage .plan-stage {
+  display: grid; align-items: center; grid-template-columns: clamp(160px,15vw,220px) minmax(0,1fr) auto;
+  gap: 2px 16px; max-height: 155px; overflow: auto;
+}
+#ed-stage canvas { grid-area: 1 / 1 / 4; box-shadow: none }
+#ed-stage .stage-key { grid-area: 1 / 2 / 2 / 4; justify-content: start; min-height: 0 }
+#ed-stage .stage-transport { grid-area: 2 / 2 / 3 / 4 }
+#ed-stage .stage-cues { grid-area: 3 / 2; margin: 0 }
+#ed-stage .stage-choices { grid-area: 3 / 3; margin: 0 }
+#assets-panel { display: flex; flex-direction: column; padding: 12px 18px; overflow: auto }
+#legacy-assets:not(:empty) { display: flex; gap: 16px; flex-wrap: wrap; padding: 8px }
+#ed-art { flex: 1; min-height: 0 }
 #ed-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 8px }
 #ed-fields label { display: grid; gap: 4px; font-weight: 600 }
 #ed-fields input { min-width: 0; width: 100% }
-#ed-delete { margin-top: 16px; color: var(--red) }
-#ed-jobs { margin-top: 16px }
+#ed-jobs:not(:empty) { margin-top: 8px }
 #ed-jobs button, #ed-issues button { text-align: left; background: #fff3df99; border-radius: 5px; border: 1px solid #a88561 }
 #ed-issues button { margin: 8px 6px 0 0 }
 #ed-jobs [data-status=failed], #ed-jobs [data-status=outdated], #ed-issues [data-status=error] { color: var(--red) }
@@ -51,6 +73,8 @@
 #ed-jobs details { flex: 1 0 100% }
 #ed-jobs pre { background: #fff4df; padding: 12px }
 @media (max-width: 930px) {
-  .ed-grid, #ed-fields { grid-template-columns: 1fr }
-  #ed-note { max-width: 100% }
+  #ed-fields { grid-template-columns: 1fr }
+  #ed-canvas { flex-direction: column; overflow: auto }
+  #ed-map { min-height: 320px }
+  #ed-properties { width: 100%; flex-shrink: 0 }
 }

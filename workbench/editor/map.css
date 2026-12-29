@@ -1,0 +1,128 @@
+.sequence-map {
+  --map-ink: #372921;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  color: var(--map-ink);
+  font: 14px/1.35 "Segoe UI", sans-serif;
+  border: 1px solid #97775d80;
+  border-radius: 10px 7px 12px 8px;
+  background: radial-gradient(#86664840 1px, transparent 1.3px) center / 20px 20px, #fff9eb;
+  box-shadow: inset 0 1px 6px #6f502414;
+  box-sizing: border-box;
+  container-type: inline-size;
+}
+.sequence-map .map-tools, .sequence-map .map-gate:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  justify-self: center;
+  align-items: center;
+  gap: 3px;
+  margin: 10px 6px 4px;
+  background: #fffaf0;
+  padding: 4px;
+  border: 1px solid #97775d80;
+  border-radius: 10px;
+  box-shadow: 0 2px 4px #5b432520;
+}
+.sequence-map .map-tool {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  min-width: 47px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font: 600 12px/1.2 "Segoe UI", sans-serif;
+  color: var(--map-ink);
+}
+.sequence-map .map-tool[data-tool=delete] { color: #9e3629 }
+.sequence-map .map-tool:enabled:hover { background: #f5e5ca }
+.sequence-map .map-tool[aria-pressed=true]:enabled { background: #fbe2b0; border-color: #b67b3a }
+.sequence-map .map-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.sequence-map .map-tool .map-icon { width: 20px; height: 20px }
+.sequence-map .map-hint {
+  justify-self: center;
+  padding: 3px 8px;
+  color: #69482f;
+  font-size: 13px;
+  text-align: center;
+  background: #fff9eb;
+}
+.sequence-map .map-gate:not(:empty) { margin-top: 2px; gap: 8px; padding: 6px 10px }
+.sequence-map .map-gate :is(button, select) {
+  margin-left: 5px;
+  font: inherit;
+  color: inherit;
+  background: #fff5df;
+  border: 1px solid #97775d;
+  border-radius: 5px;
+  padding: 4px 8px;
+  max-width: 180px;
+}
+.sequence-map .map-gate button { background: #315e59; color: white }
+.sequence-map :focus-visible { outline: 2px solid #8c3225; outline-offset: 1px }
+.sequence-map .map-paper { overflow: auto; min-width: 0; min-height: 0 }
+.sequence-map .map-canvas { display: block; width: 100%; height: 100%; min-width: 480px; user-select: none }
+.sequence-map .map-canvas:focus-visible { outline-offset: -3px }
+.sequence-map .map-lines, .sequence-map .map-preview { pointer-events: none }
+.sequence-map .map-lines path, .sequence-map .map-preview {
+  fill: none;
+  stroke: #866d57;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.sequence-map .map-lines text {
+  paint-order: stroke;
+  stroke: #fff9eb;
+  stroke-width: 6;
+  stroke-linejoin: round;
+  font-size: 13px;
+  font-weight: 600;
+  fill: #715039;
+}
+.sequence-map .map-lines [data-branch=true] path, .sequence-map .map-preview { stroke: #b44c2f; stroke-dasharray: 5 4 }
+.sequence-map .map-lines [data-active=true] path { stroke: #962f22; stroke-width: 3; stroke-dasharray: none }
+.sequence-map [data-kind] {
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  color: #824e16;
+  --tint: #ffe4ac;
+}
+.sequence-map [data-kind]:active { cursor: grabbing }
+.sequence-map:not([data-mode=select]) :is(.map-canvas, [data-kind]) { cursor: crosshair }
+.sequence-map [data-kind=part] { color: #235b51; --tint: #cff0df }
+.sequence-map [data-kind=cue] { color: #355476; --tint: #d9eafb }
+.sequence-map [data-kind=decision] { color: #6b437e; --tint: #ecdef6 }
+.sequence-map [data-kind=effect] { color: #8c3225; --tint: #ffdbd1 }
+.sequence-map [data-kind] rect {
+  fill: var(--tint);
+  stroke: currentColor;
+  stroke-width: 1.6;
+  filter: drop-shadow(1px 2px #5b432533);
+}
+.sequence-map [data-kind] text { fill: var(--map-ink); font-size: 16px; font-weight: 650 }
+.sequence-map [data-kind] .map-detail { fill: currentColor; font-size: 12px; font-weight: 700 }
+.sequence-map [data-kind] image { image-rendering: pixelated }
+.sequence-map [data-kind] circle { fill: #a33320 }
+.sequence-map [data-kind] .map-alert { fill: white; font-size: 14px }
+.sequence-map [data-branch=true] rect { stroke-dasharray: 5 3 }
+.sequence-map [data-active=true] rect { stroke-width: 2.8; stroke-dasharray: none }
+.sequence-map [data-kind]:is(:hover, :focus-visible, [aria-pressed=true], [data-source=true]) rect {
+  stroke: var(--map-ink);
+  stroke-dasharray: none;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 3px #b36b29);
+}
+.sequence-map [data-kind]:is([aria-pressed=true], [data-source=true]) rect { filter: drop-shadow(3px 4px #372921) }
+@container (max-width: 510px) {
+  .sequence-map .map-tool { min-width: 32px; padding: 4px }
+}
+@container (max-width: 410px) {
+  .sequence-map .map-tool span { display: none }
+}

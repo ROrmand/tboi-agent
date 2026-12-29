@@ -1,3 +1,19 @@
+// A nonempty hash distinguishes an unlocked icon awaiting generation from
+// imported icon art, which has no hash. Keep this marker across saves and undo.
+export const pendingArtHash = "0".repeat(64);
+
+export function pendingArt(project) {
+  return ["icon", ...project.plan.parts.filter(p => !p.locked).map(p => p.id)]
+    .filter(id => project.hashes[id] === pendingArtHash);
+}
+
+// The style field stays plain, editable text. Icon-specific direction must
+// never leak into a part's prompt or invalidate its cached image.
+export function splitArtDirection(description) {
+  const [style, icon] = description.split(" Icon only: ", 2);
+  return { style, icon };
+}
+
 export function handlerInputs(plan, effect) {
   const { summary, apis } = effect.params;
   const parts = plan.parts.map(part => ({ id: part.id, clips: part.clips.map(clip => clip.id) }));
