@@ -1,0 +1,3 @@
+/content-contract/samples/**/*.lua text eol=lf
+/content-contract/samples/**/*.xml text eol=lf
+/content-contract/samples/**/*.json text eol=lf
