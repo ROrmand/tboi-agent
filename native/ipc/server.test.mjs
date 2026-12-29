@@ -11,9 +11,13 @@ async function request(pipeName, line) {
     let output = '';
     socket.setEncoding('utf8');
     socket.once('error', reject);
-    socket.on('data', (chunk) => { output += chunk; });
+    socket.on('data', (chunk) => {
+      output += chunk;
+      if (output.includes('\n')) { socket.destroy(); resolve(output); }
+    });
     socket.on('end', () => resolve(output));
-    socket.on('connect', () => socket.end(line));
+    // Keep the pipe open until the reply, like the native client. On Windows, end() fakes EOF after 50 ms.
+    socket.on('connect', () => socket.write(line));
   });
 }
 

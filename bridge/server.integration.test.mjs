@@ -21,8 +21,10 @@ async function pipeRequest(pipe, message) {
   return new Promise((resolve,reject)=>{
     const socket=net.createConnection(pipe); let output='';
     socket.setEncoding('utf8'); socket.once('error',reject);
-    socket.on('connect',()=>socket.end(JSON.stringify(message)+'\n'));
-    socket.on('data',chunk=>output+=chunk); socket.on('end',()=>resolve(JSON.parse(output)));
+    // Keep the pipe open until the reply, like the native client. On Windows, end() fakes EOF after 50 ms.
+    socket.on('connect',()=>socket.write(JSON.stringify(message)+'\n'));
+    const finish=()=>{ socket.destroy(); try { resolve(JSON.parse(output)); } catch(error) { reject(error); } };
+    socket.on('data',chunk=>{ output+=chunk; if(output.includes('\n')) finish(); }); socket.on('end',finish);
   });
 }
 async function fixture(t, seed=[], overrides={}) {
